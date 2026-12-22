@@ -1,0 +1,62 @@
+# Tomato Live
+
+Tomato Live is a modular Spring Boot backend for order dispatch and live tracking. Phase 1 establishes the runtime, persistence, local infrastructure, and verification suite. The order, rider, payment, tracking, and support APIs belong to later phases.
+
+## Run locally with Docker Compose
+
+Install Docker with a running Linux container engine and Compose v2 or later. Run these commands from the project directory.
+
+```powershell
+Copy-Item .env.example .env
+docker compose up --build --detach --wait
+docker compose logs --tail 50 app
+```
+
+On Linux or macOS, use `cp .env.example .env` for the first command. Compose waits for PostgreSQL and Redis before launching the app, then waits for the app's readiness endpoint. Check the following endpoints.
+
+| Endpoint | Expected response |
+| --- | --- |
+| [Readiness](http://localhost:8080/actuator/health/readiness) | HTTP 200 with `{"status":"UP"}` when the app, PostgreSQL, and Redis are ready |
+| [Liveness](http://localhost:8080/actuator/health/liveness) | HTTP 200 with `{"status":"UP"}` while the application is live |
+| [Aggregate health](http://localhost:8080/actuator/health) | HTTP 200 with `{"status":"UP"}` when all health contributors are up |
+| [Swagger UI](http://localhost:8080/docs) | Redirects to the Swagger UI |
+| [OpenAPI JSON](http://localhost:8080/v3/api-docs) | OpenAPI document titled Tomato Live API |
+
+Set `TOMATO_PORT` in `.env` if host port 8080 is in use. The app binds to host loopback through Compose. PostgreSQL and Redis are reachable by service name within the Compose network. The PostgreSQL named volume persists across `docker compose down` and subsequent starts. Use `docker compose down` to stop the stack. Redis is disposable in this local configuration.
+
+If Docker Desktop is running but the CLI cannot connect, inspect `docker context ls` and check `DOCKER_HOST`. On the Windows host used for verification, `docker --context desktop-linux compose up --build --detach --wait` selected the working engine. Use the same context for subsequent Compose commands. The Maven verification shell used `$env:DOCKER_HOST = 'npipe:////./pipe/dockerDesktopLinuxEngine'` so Testcontainers could reach that engine.
+
+## Build and verify
+
+Install a Java 21 JDK and point `JAVA_HOME` at it. The Maven Wrapper downloads Maven 3.9.16 on first use. Integration tests require a running Docker engine and access to the configured container images. The suite starts its own PostgreSQL and Redis on ephemeral host ports.
+
+```powershell
+.\mvnw.cmd --version
+.\mvnw.cmd -B -ntp package
+.\mvnw.cmd -B -ntp verify
+```
+
+Use `sh ./mvnw` in place of `.\mvnw.cmd` on Linux or macOS. `package` produces `target/tomato-live-0.1.0-SNAPSHOT.jar`. `verify` runs the Failsafe suite and writes results to `target/failsafe-reports/`.
+
+To run the JAR outside Compose, configure reachable PostgreSQL and Redis instances and then run `java -jar target/tomato-live-0.1.0-SNAPSHOT.jar`. The PostgreSQL database must already exist and the startup role needs permission to create the `tomato` schema on a fresh database and manage its objects.
+
+| Environment variable | Default or purpose |
+| --- | --- |
+| `PORT` | HTTP port, defaults to `8080` |
+| `SPRING_DATASOURCE_URL` | Defaults to `jdbc:postgresql://127.0.0.1:5432/tomato` |
+| `SPRING_DATASOURCE_USERNAME` | Defaults to `tomato` |
+| `SPRING_DATASOURCE_PASSWORD` | PostgreSQL password supplied by the environment |
+| `SPRING_DATA_REDIS_HOST` | Defaults to `127.0.0.1` |
+| `SPRING_DATA_REDIS_PORT` | Defaults to `6379` |
+| `SPRING_DATA_REDIS_USERNAME`, `SPRING_DATA_REDIS_PASSWORD` | Redis ACL credentials when required |
+| `SPRING_DATA_REDIS_SSL_ENABLED` | Set to `true` for Redis endpoints that require TLS |
+
+Compose reads `.env` and supplies its development password to the containers. A directly launched JVM reads environment variables from its own process environment. Keep deployment credentials in the deployment secret store.
+
+## Persistence and deployment
+
+Flyway owns schema changes. Append new versioned migrations under `src/main/resources/db/migration/` and keep applied migrations immutable. Flyway creates the `tomato` schema on a fresh database and records version 1 in `tomato.flyway_schema_history`. Hibernate targets the same schema with `ddl-auto=validate`. PostgreSQL will own durable business state. Spring Data Redis provides a connection for future GEO and Streams operations.
+
+The Dockerfile builds a Linux image with a Java 21 runtime and a non-root application user. For AWS, the intended path is ECR for the image, ECS Fargate behind an HTTPS ALB, RDS for PostgreSQL, and a compatible ElastiCache endpoint. Keep database and cache endpoints private, configure TLS trust for the managed endpoints, and inject credentials from Secrets Manager. Use `/actuator/health/readiness` for ALB target checks. Before rolling out new migrations, agree on startup migration permissions and schema compatibility across application versions. [RDS PostgreSQL TLS](https://docs.aws.amazon.com/AmazonRDS/latest/UserGuide/ssl-certificate-rotation-postgresql.html) · [ElastiCache TLS](https://docs.aws.amazon.com/AmazonElastiCache/latest/dg/in-transit-encryption.html) · [ECS secret injection](https://docs.aws.amazon.com/AmazonECS/latest/developerguide/secrets-envvar-secrets-manager.html)
+
+See the [Phase 1 report](docs/phase-1-report.md) for verification results and walkthrough notes.

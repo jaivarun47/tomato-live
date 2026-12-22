@@ -1,0 +1,49 @@
+spring:
+  application:
+    name: tomato-live
+  datasource:
+    url: jdbc:postgresql://127.0.0.1:5432/tomato
+    username: tomato
+  sql:
+    init:
+      mode: never
+  flyway:
+    default-schema: tomato
+  jpa:
+    hibernate:
+      ddl-auto: validate
+    open-in-view: false
+    properties:
+      hibernate.default_schema: tomato
+  data:
+    redis:
+      host: 127.0.0.1
+      port: 6379
+      connect-timeout: 2s
+      timeout: 2s
+      repositories:
+        enabled: false
+  lifecycle:
+    timeout-per-shutdown-phase: 30s
+
+server:
+  port: ${PORT:8080}
+  shutdown: graceful
+
+management:
+  endpoints:
+    web:
+      exposure:
+        include: health
+  endpoint:
+    health:
+      show-details: never
+      probes:
+        enabled: true
+      group:
+        readiness:
+          include: readinessState,db,redis
+
+springdoc:
+  swagger-ui:
+    path: /docs
