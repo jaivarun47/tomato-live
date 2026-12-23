@@ -5,6 +5,7 @@ import com.tomato.live.actor.ActorRole;
 import com.tomato.live.auth.AdminProvisioning;
 import com.tomato.live.auth.AuthenticatedActor;
 import com.tomato.live.testing.LocalContainers;
+import com.tomato.live.testing.TestWebhook;
 import java.math.BigDecimal;
 import java.net.URI;
 import java.net.http.HttpClient;
@@ -78,6 +79,7 @@ class OrderIT {
         properties.add("spring.data.redis.host", REDIS::getHost);
         properties.add("spring.data.redis.port", () -> REDIS.getMappedPort(6379));
         properties.add("tomato.auth.jwt-secret-base64", () -> JWT_KEY);
+        properties.add("tomato.payment.webhook-secret", () -> TestWebhook.SECRET);
     }
 
     @LocalServerPort
@@ -109,7 +111,7 @@ class OrderIT {
                 SELECT version FROM tomato.flyway_schema_history
                 WHERE success AND version IS NOT NULL ORDER BY installed_rank
                 """, String.class);
-        assertThat(versions).containsExactly("1", "2", "3");
+        assertThat(versions).containsExactly("1", "2", "3", "4");
         assertThat(jdbc.queryForObject("SELECT role FROM tomato.actors WHERE id = ?", String.class, LEGACY_ACTOR))
                 .isEqualTo("CUSTOMER");
         Reply health = request(port, "GET", "/actuator/health/readiness", null, null, null);
@@ -240,6 +242,7 @@ class OrderIT {
         assertError(update(id, actors.restaurant(), "READY"), 409, "INVALID_ORDER_TRANSITION");
         assertError(update(id, actors.customer(), "ACCEPTED"), 403, "FORBIDDEN");
 
+        pay(id);
         JsonNode accepted = assertStatus(update(id, actors.restaurant(), "ACCEPTED"), "ACCEPTED");
         assertThat(assertStatus(update(id, actors.restaurant(), "ACCEPTED"), "ACCEPTED")).isEqualTo(accepted);
         assertError(update(id, actors.customer(), "CANCELLED"), 409, "INVALID_ORDER_TRANSITION");
@@ -255,6 +258,7 @@ class OrderIT {
         assertError(update(customerCancellation, actors.restaurant(), "ACCEPTED"), 409, "INVALID_ORDER_TRANSITION");
 
         UUID restaurantCancellation = place(actors);
+        pay(restaurantCancellation);
         assertStatus(update(restaurantCancellation, actors.restaurant(), "ACCEPTED"), "ACCEPTED");
         assertStatus(update(restaurantCancellation, actors.restaurant(), "CANCELLED"), "CANCELLED");
     }
@@ -268,6 +272,7 @@ class OrderIT {
         Reply created = create(port, token, key, request);
         assertThat(created.status()).isEqualTo(201);
         UUID id = orderId(created);
+        pay(id);
         assertStatus(update(id, actors.restaurant(), "ACCEPTED"), "ACCEPTED");
         Reply replay = create(port, token, key, payload(actors.restaurant(), "125.00").replace("77.504", "77.5040"));
         assertThat(orderId(replay)).isEqualTo(id);
@@ -316,6 +321,7 @@ class OrderIT {
     void serializesConflictingHttpTransitionsOnTheSameRow() throws Exception {
         Actors actors = provision(port);
         UUID id = place(actors);
+        pay(id);
         String path = ORDERS + "/" + id + "/status";
         CompletableFuture<Reply> accept;
         CompletableFuture<Reply> cancel;
@@ -440,6 +446,13 @@ class OrderIT {
 
     private Reply create(int serverPort, String token, String key, String body) {
         return request(serverPort, "POST", ORDERS, token, key, body);
+    }
+
+    private void pay(UUID id) {
+        String body = TestWebhook.event("evt_" + UUID.randomUUID(), id, "125.00");
+        HttpRequest signed = requestBuilder(port, "POST", TestWebhook.PATH, null, null, body)
+                .header("X-Signature", TestWebhook.sign(body)).build();
+        assertThat(send(signed).join().status()).isEqualTo(200);
     }
 
     private Reply read(UUID id, String token) {

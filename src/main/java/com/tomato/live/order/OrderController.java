@@ -89,14 +89,14 @@ class OrderController {
     @PostMapping(path = "/{id}/status", consumes = "application/json")
     @PreAuthorize("hasAnyRole('CUSTOMER', 'RESTAURANT')")
     @Operation(summary = "Update order status",
-            description = "Customers may cancel their placed orders. Owning restaurants may accept, ready, "
-                    + "or cancel orders according to the lifecycle. Rider transitions require assignment.")
+            description = "Customers may cancel their placed orders. Owning restaurants may accept paid orders "
+                    + "and mark orders ready or cancel them according to the lifecycle. Rider transitions require assignment.")
     @ApiResponse(responseCode = "200", description = "Status updated or already reached", useReturnTypeSchema = true)
     @ApiResponse(responseCode = "400", description = "Invalid ID or status request",
             content = @Content(schema = @Schema(implementation = ApiError.class)))
     @ApiResponse(responseCode = "404", description = "Order does not exist",
             content = @Content(schema = @Schema(implementation = ApiError.class)))
-    @ApiResponse(responseCode = "409", description = "Transition conflicts with the current state",
+    @ApiResponse(responseCode = "409", description = "Transition conflicts with the current state or requires a verified payment",
             content = @Content(schema = @Schema(implementation = ApiError.class)))
     public OrderResponse updateStatus(@AuthenticationPrincipal Jwt principal, @PathVariable UUID id,
                                       @Valid @RequestBody UpdateOrderStatusRequest request) {

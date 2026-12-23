@@ -1,6 +1,6 @@
 # Tomato Live
 
-Tomato Live is a modular Spring Boot backend for order dispatch and live tracking. It provides actor provisioning, bearer JWT authentication, and persistent orders with idempotent creation and lifecycle checks. Rider locations, payments, dispatch, tracking, and support are planned for later phases.
+Tomato Live is a modular Spring Boot backend for order dispatch and live tracking. It provides actor provisioning, bearer JWT authentication, idempotent orders, and signed payment webhooks that gate order acceptance. Rider locations, dispatch, tracking, and support follow in later phases.
 
 ## Run locally with Docker Compose
 
@@ -52,6 +52,8 @@ To run the JAR outside Compose, configure reachable PostgreSQL and Redis instanc
 | `SPRING_DATA_REDIS_SSL_ENABLED` | Set to `true` for Redis endpoints that require TLS |
 | `TOMATO_EVAL_ENABLED` | Defaults to `false`. Set to `true` to enable `POST /api/eval/actors`. |
 | `TOMATO_AUTH_JWT_SECRET_BASE64` | Base64-encoded signing key of at least 32 random bytes. Required for issuing and accepting JWTs. |
+| `TOMATO_PAYMENT_WEBHOOK_SECRET` | Exact provider signing key. A blank key disables webhook processing. |
+| `TOMATO_PAYMENT_WEBHOOK_TOLERANCE_SECONDS` | Allowed past and future signature age, defaults to 300 seconds. |
 
 Compose reads `.env` and supplies its development password to the containers. A directly launched JVM reads environment variables from its own process environment. Keep deployment credentials in the deployment secret store.
 
@@ -67,6 +69,6 @@ The evaluator hook is disabled by default. Enable it with a signing key to provi
 
 ## Test the order API
 
-Use the [Phase 3 Postman guide](docs/phase-3-postman.md) to provision actors and exercise authenticated order creation, status updates, and idempotent retries.
+Use the Phase 3 guide for order creation and idempotency. On the current build, the owning restaurant needs a verified payment before it can accept an order. The Phase 4 guide covers the signed webhook and associated order checks. [Order creation guide](docs/phase-3-postman.md) · [Payment and order acceptance guide](docs/phase-4-postman.md)
 
-See the [Phase 1 report](docs/phase-1-report.md), [Phase 2 report](docs/phase-2-report.md), and [Phase 3 report](docs/phase-3-report.md) for implementation and verification details.
+See the implementation and verification reports. [Phase 1](docs/phase-1-report.md) · [Phase 2](docs/phase-2-report.md) · [Phase 3](docs/phase-3-report.md) · [Phase 4](docs/phase-4-report.md)

@@ -1,5 +1,7 @@
 # Phase 3 Postman guide
 
+This guide records the Phase 3 checkpoint. The current build requires a verified payment before the restaurant acceptance step. [Phase 4 Postman guide](phase-4-postman.md)
+
 ## Start or reuse the local stack
 
 Use the Phase 2 startup instructions to enable the evaluation hook and supply a local signing key. Reuse your current signing key if you want existing tokens to keep working. Reuse the existing `.env` and database credentials if you already have a local stack. From the repository root, run `docker compose up --build --detach --wait` with the working Docker context. Flyway applies V3 during startup. Leave the PostgreSQL volume in place. [Phase 2 startup instructions](phase-2-postman.md#start-the-application)

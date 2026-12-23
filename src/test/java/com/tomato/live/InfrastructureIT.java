@@ -27,7 +27,7 @@ import org.testcontainers.postgresql.PostgreSQLContainer;
 import static org.assertj.core.api.Assertions.assertThat;
 
 @Testcontainers
-@SpringBootTest(webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT)
+@SpringBootTest(webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT, properties = "tomato.payment.webhook-secret=")
 @DirtiesContext(classMode = DirtiesContext.ClassMode.AFTER_CLASS)
 class InfrastructureIT {
 
@@ -137,6 +137,19 @@ class InfrastructureIT {
         assertThat(response.statusCode()).isEqualTo(404);
         assertThat(JsonPath.<String>read(response.body(), "$.code")).isEqualTo("NOT_FOUND");
         assertThat(jdbc.queryForObject("SELECT count(*) FROM tomato.actors", Long.class)).isZero();
+    }
+
+    @Test
+    void unconfiguredWebhookFailsClosed() throws Exception {
+        HttpRequest request = HttpRequest.newBuilder(URI.create("http://127.0.0.1:" + port + "/api/payments/webhook"))
+                .timeout(Duration.ofSeconds(10))
+                .header("Content-Type", "application/json")
+                .POST(HttpRequest.BodyPublishers.ofString("{}"))
+                .build();
+        HttpResponse<String> response = http.send(request, HttpResponse.BodyHandlers.ofString());
+        assertThat(response.statusCode()).isEqualTo(503);
+        assertThat(JsonPath.<String>read(response.body(), "$.code")).isEqualTo("PAYMENT_WEBHOOK_UNCONFIGURED");
+        assertThat(jdbc.queryForObject("SELECT count(*) FROM tomato.verified_payments", Long.class)).isZero();
     }
 
     private HttpResponse<String> get(URI path) throws Exception {

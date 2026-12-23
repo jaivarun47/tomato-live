@@ -117,7 +117,7 @@ class Phase2IT {
                 SELECT version FROM tomato.flyway_schema_history
                 WHERE version IS NOT NULL AND success ORDER BY installed_rank
                 """, String.class);
-        assertThat(migrations).containsExactly("1", "2", "3");
+        assertThat(migrations).containsExactly("1", "2", "3", "4");
 
         String spec = request("GET", "/v3/api-docs", null, null).body();
         JsonNode openApi = json.readTree(spec);

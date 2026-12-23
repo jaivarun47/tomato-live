@@ -3,24 +3,29 @@ package com.tomato.live.order;
 import com.tomato.live.actor.ActorRepository;
 import com.tomato.live.actor.ActorRole;
 import com.tomato.live.auth.AuthenticatedActor;
+import com.tomato.live.payment.VerifiedPaymentRepository;
 import com.tomato.live.web.ApiException;
+import java.math.BigDecimal;
 import java.util.Optional;
 import java.util.UUID;
 import org.springframework.http.HttpStatus;
 import org.springframework.security.access.AccessDeniedException;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Isolation;
+import org.springframework.transaction.annotation.Propagation;
 import org.springframework.transaction.annotation.Transactional;
 
 @Service
-class OrderService {
+public class OrderService {
 
     private final OrderRepository orders;
     private final ActorRepository actors;
+    private final VerifiedPaymentRepository payments;
 
-    OrderService(OrderRepository orders, ActorRepository actors) {
+    OrderService(OrderRepository orders, ActorRepository actors, VerifiedPaymentRepository payments) {
         this.orders = orders;
         this.actors = actors;
+        this.payments = payments;
     }
 
     @Transactional(isolation = Isolation.READ_COMMITTED)
@@ -75,8 +80,21 @@ class OrderService {
                     "Cannot change order status from " + current + " to " + target + ".");
         }
 
+        if (target == OrderStatus.ACCEPTED && !payments.existsForOrder(id)) {
+            throw new ApiException(HttpStatus.CONFLICT, "ORDER_PAYMENT_REQUIRED",
+                    "The order must have a verified payment before acceptance.");
+        }
         order.changeStatus(target);
         return OrderResponse.from(order);
+    }
+
+    @Transactional(propagation = Propagation.MANDATORY)
+    public PaymentOrder lockForPayment(UUID id) {
+        CustomerOrder order = orders.findByIdForUpdate(id).orElseThrow(OrderService::notFound);
+        return new PaymentOrder(order.getStatus(), order.getTotal());
+    }
+
+    public record PaymentOrder(OrderStatus status, BigDecimal total) {
     }
 
     private boolean hasActorRole(UUID id, ActorRole expected) {
