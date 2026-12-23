@@ -1,18 +1,18 @@
 # Tomato Live
 
-Tomato Live is a modular Spring Boot backend for order dispatch and live tracking. Phase 1 establishes the runtime, persistence, local infrastructure, and verification suite. The order, rider, payment, tracking, and support APIs belong to later phases.
+Tomato Live is a modular Spring Boot backend for order dispatch and live tracking. It provides actor provisioning, bearer JWT authentication, and persistent orders with idempotent creation and lifecycle checks. Rider locations, payments, dispatch, tracking, and support are planned for later phases.
 
 ## Run locally with Docker Compose
 
 Install Docker with a running Linux container engine and Compose v2 or later. Run these commands from the project directory.
 
 ```powershell
-Copy-Item .env.example .env
+if (-not (Test-Path -LiteralPath .env)) { Copy-Item .env.example .env }
 docker compose up --build --detach --wait
 docker compose logs --tail 50 app
 ```
 
-On Linux or macOS, use `cp .env.example .env` for the first command. Compose waits for PostgreSQL and Redis before launching the app, then waits for the app's readiness endpoint. Check the following endpoints.
+On Linux or macOS, use `test -e .env || cp .env.example .env` for the first command. Compose waits for PostgreSQL and Redis before launching the app, then waits for the app's readiness endpoint. Check the following endpoints.
 
 | Endpoint | Expected response |
 | --- | --- |
@@ -50,6 +50,8 @@ To run the JAR outside Compose, configure reachable PostgreSQL and Redis instanc
 | `SPRING_DATA_REDIS_PORT` | Defaults to `6379` |
 | `SPRING_DATA_REDIS_USERNAME`, `SPRING_DATA_REDIS_PASSWORD` | Redis ACL credentials when required |
 | `SPRING_DATA_REDIS_SSL_ENABLED` | Set to `true` for Redis endpoints that require TLS |
+| `TOMATO_EVAL_ENABLED` | Defaults to `false`. Set to `true` to enable `POST /api/eval/actors`. |
+| `TOMATO_AUTH_JWT_SECRET_BASE64` | Base64-encoded signing key of at least 32 random bytes. Required for issuing and accepting JWTs. |
 
 Compose reads `.env` and supplies its development password to the containers. A directly launched JVM reads environment variables from its own process environment. Keep deployment credentials in the deployment secret store.
 
@@ -59,4 +61,12 @@ Flyway owns schema changes. Append new versioned migrations under `src/main/reso
 
 The Dockerfile builds a Linux image with a Java 21 runtime and a non-root application user. For AWS, the intended path is ECR for the image, ECS Fargate behind an HTTPS ALB, RDS for PostgreSQL, and a compatible ElastiCache endpoint. Keep database and cache endpoints private, configure TLS trust for the managed endpoints, and inject credentials from Secrets Manager. Use `/actuator/health/readiness` for ALB target checks. Before rolling out new migrations, agree on startup migration permissions and schema compatibility across application versions. [RDS PostgreSQL TLS](https://docs.aws.amazon.com/AmazonRDS/latest/UserGuide/ssl-certificate-rotation-postgresql.html) · [ElastiCache TLS](https://docs.aws.amazon.com/AmazonElastiCache/latest/dg/in-transit-encryption.html) · [ECS secret injection](https://docs.aws.amazon.com/AmazonECS/latest/developerguide/secrets-envvar-secrets-manager.html)
 
-See the [Phase 1 report](docs/phase-1-report.md) for verification results and walkthrough notes.
+## Test authentication and actor provisioning
+
+The evaluator hook is disabled by default. Enable it with a signing key to provision test customers, restaurants, and riders. Use the private `issue-admin` command to provision an admin. The [Postman guide](docs/phase-2-postman.md) has startup commands, example requests, and expected responses.
+
+## Test the order API
+
+Use the [Phase 3 Postman guide](docs/phase-3-postman.md) to provision actors and exercise authenticated order creation, status updates, and idempotent retries.
+
+See the [Phase 1 report](docs/phase-1-report.md), [Phase 2 report](docs/phase-2-report.md), and [Phase 3 report](docs/phase-3-report.md) for implementation and verification details.

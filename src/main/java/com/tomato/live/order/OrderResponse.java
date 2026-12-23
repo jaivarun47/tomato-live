@@ -1,0 +1,24 @@
+package com.tomato.live.order;
+
+import com.fasterxml.jackson.annotation.JsonProperty;
+import java.math.BigDecimal;
+import java.time.Instant;
+import java.util.UUID;
+
+record OrderResponse(
+        UUID id,
+        OrderStatus status,
+        BigDecimal total,
+        @JsonProperty("customer_id") UUID customerId,
+        @JsonProperty("restaurant_id") UUID restaurantId,
+        @JsonProperty("delivery_lat") BigDecimal deliveryLat,
+        @JsonProperty("delivery_lng") BigDecimal deliveryLng,
+        @JsonProperty("created_at") Instant createdAt,
+        @JsonProperty("updated_at") Instant updatedAt) {
+
+    static OrderResponse from(CustomerOrder order) {
+        return new OrderResponse(order.getId(), order.getStatus(), order.getTotal(), order.getCustomerId(),
+                order.getRestaurantId(), order.getDeliveryLat(), order.getDeliveryLng(),
+                order.getCreatedAt(), order.getUpdatedAt());
+    }
+}

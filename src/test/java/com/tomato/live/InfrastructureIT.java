@@ -1,6 +1,7 @@
 package com.tomato.live;
 
 import com.jayway.jsonpath.JsonPath;
+import com.tomato.live.testing.LocalContainers;
 import jakarta.persistence.EntityManager;
 import jakarta.persistence.EntityManagerFactory;
 import java.net.URI;
@@ -15,26 +16,26 @@ import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.boot.test.web.server.LocalServerPort;
 import org.springframework.data.redis.core.StringRedisTemplate;
 import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.test.annotation.DirtiesContext;
 import org.springframework.test.context.DynamicPropertyRegistry;
 import org.springframework.test.context.DynamicPropertySource;
 import org.testcontainers.containers.GenericContainer;
 import org.testcontainers.junit.jupiter.Container;
 import org.testcontainers.junit.jupiter.Testcontainers;
 import org.testcontainers.postgresql.PostgreSQLContainer;
-import org.testcontainers.utility.DockerImageName;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
 @Testcontainers
 @SpringBootTest(webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT)
+@DirtiesContext(classMode = DirtiesContext.ClassMode.AFTER_CLASS)
 class InfrastructureIT {
 
     @Container
-    static final PostgreSQLContainer POSTGRES = new PostgreSQLContainer("postgres:17-alpine");
+    static final PostgreSQLContainer POSTGRES = LocalContainers.postgres();
 
     @Container
-    static final GenericContainer<?> REDIS = new GenericContainer<>(DockerImageName.parse("redis:7.4-alpine"))
-            .withExposedPorts(6379);
+    static final GenericContainer<?> REDIS = LocalContainers.redis();
 
     @DynamicPropertySource
     static void registerDependencyConnections(DynamicPropertyRegistry properties) {
@@ -121,6 +122,21 @@ class InfrastructureIT {
         assertThat(spec.statusCode()).isEqualTo(200);
         assertThat(JsonPath.<String>read(spec.body(), "$.openapi")).startsWith("3.");
         assertThat(JsonPath.<String>read(spec.body(), "$.info.title")).isEqualTo("Tomato Live API");
+    }
+
+    @Test
+    void evaluationHookIsDisabledByDefault() throws Exception {
+        HttpRequest request = HttpRequest.newBuilder(URI.create("http://127.0.0.1:" + port + "/api/eval/actors"))
+                .timeout(Duration.ofSeconds(10))
+                .header("Content-Type", "application/json")
+                .POST(HttpRequest.BodyPublishers.ofString("""
+                        {"riders":1,"restaurants":0,"customers":0,"near":{"lat":0,"lng":0},"rider_capacity":1}
+                        """))
+                .build();
+        HttpResponse<String> response = http.send(request, HttpResponse.BodyHandlers.ofString());
+        assertThat(response.statusCode()).isEqualTo(404);
+        assertThat(JsonPath.<String>read(response.body(), "$.code")).isEqualTo("NOT_FOUND");
+        assertThat(jdbc.queryForObject("SELECT count(*) FROM tomato.actors", Long.class)).isZero();
     }
 
     private HttpResponse<String> get(URI path) throws Exception {

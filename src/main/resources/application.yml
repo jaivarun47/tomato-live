@@ -1,6 +1,12 @@
 spring:
   application:
     name: tomato-live
+  jackson:
+    deserialization:
+      accept-float-as-int: false
+      fail-on-trailing-tokens: true
+    mapper:
+      allow-coercion-of-scalars: false
   datasource:
     url: jdbc:postgresql://127.0.0.1:5432/tomato
     username: tomato
@@ -47,3 +53,9 @@ management:
 springdoc:
   swagger-ui:
     path: /docs
+
+tomato:
+  eval:
+    enabled: false
+  auth:
+    jwt-secret-base64: ${TOMATO_AUTH_JWT_SECRET_BASE64:}
