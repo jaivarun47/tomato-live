@@ -111,7 +111,7 @@ class OrderIT {
                 SELECT version FROM tomato.flyway_schema_history
                 WHERE success AND version IS NOT NULL ORDER BY installed_rank
                 """, String.class);
-        assertThat(versions).containsExactly("1", "2", "3", "4");
+        assertThat(versions).containsExactly("1", "2", "3", "4", "5");
         assertThat(jdbc.queryForObject("SELECT role FROM tomato.actors WHERE id = ?", String.class, LEGACY_ACTOR))
                 .isEqualTo("CUSTOMER");
         Reply health = request(port, "GET", "/actuator/health/readiness", null, null, null);

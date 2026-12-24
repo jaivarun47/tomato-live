@@ -75,7 +75,7 @@ class OrderController {
     }
 
     @GetMapping("/{id}")
-    @PreAuthorize("hasAnyRole('CUSTOMER', 'RESTAURANT', 'ADMIN')")
+    @PreAuthorize("hasAnyRole('CUSTOMER', 'RESTAURANT', 'RIDER', 'ADMIN')")
     @Operation(summary = "Read an owned order or read as an admin")
     @ApiResponse(responseCode = "200", description = "Order found", useReturnTypeSchema = true)
     @ApiResponse(responseCode = "400", description = "Invalid order ID",
@@ -87,7 +87,7 @@ class OrderController {
     }
 
     @PostMapping(path = "/{id}/status", consumes = "application/json")
-    @PreAuthorize("hasAnyRole('CUSTOMER', 'RESTAURANT')")
+    @PreAuthorize("hasAnyRole('CUSTOMER', 'RESTAURANT', 'RIDER')")
     @Operation(summary = "Update order status",
             description = "Customers may cancel their placed orders. Owning restaurants may accept paid orders "
                     + "and mark orders ready or cancel them according to the lifecycle. Rider transitions require assignment.")

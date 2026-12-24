@@ -111,7 +111,7 @@ class PaymentIT {
         assertThat(jdbc.queryForList("""
                 SELECT version FROM tomato.flyway_schema_history
                 WHERE version IS NOT NULL AND success ORDER BY installed_rank
-                """, String.class)).containsExactly("1", "2", "3", "4");
+                """, String.class)).containsExactly("1", "2", "3", "4", "5");
         assertThat(jdbc.queryForObject("SELECT role FROM tomato.actors WHERE id = ?", String.class, LEGACY_CUSTOMER))
                 .isEqualTo("CUSTOMER");
         assertThat(status(LEGACY_ACCEPTED)).isEqualTo("ACCEPTED");

@@ -1,6 +1,6 @@
 # Tomato Live
 
-Tomato Live is a modular Spring Boot backend for order dispatch and live tracking. It provides actor provisioning, bearer JWT authentication, idempotent orders, signed payment webhooks, and live rider locations and presence. Dispatch, tracking, and support follow in later phases.
+Tomato Live is a modular Spring Boot backend for order dispatch and live tracking. It provides actor provisioning, bearer JWT authentication, idempotent orders, signed payment webhooks, live rider presence, and asynchronous rider assignment. Customer tracking and support follow in later phases.
 
 ## Run locally with Docker Compose
 
@@ -55,6 +55,11 @@ To run the JAR outside Compose, configure reachable PostgreSQL and Redis instanc
 | `TOMATO_PAYMENT_WEBHOOK_SECRET` | Exact provider signing key. A blank key disables webhook processing. |
 | `TOMATO_PAYMENT_WEBHOOK_TOLERANCE_SECONDS` | Allowed past and future signature age, defaults to 300 seconds. |
 | `TOMATO_RIDER_HEARTBEAT_TIMEOUT_SECONDS` | Seconds without a successful location ping before a rider goes offline. Defaults to 60. |
+| `TOMATO_DISPATCH_RADIUS_METERS` | Pickup search radius. Defaults to 3000. |
+| `TOMATO_DISPATCH_OFFER_SECONDS` | Deadline for accepting a new offer. Defaults to 30. |
+| `TOMATO_DISPATCH_RETRY_MILLIS` | Delay before retrying a job without an eligible rider. Defaults to 1000. |
+| `TOMATO_DISPATCH_POLL_MILLIS` | Background queue and recovery poll delay. Defaults to 250. |
+| `TOMATO_DISPATCH_BATCH_SIZE` | Maximum jobs submitted per worker cycle. Defaults to 32. |
 
 Compose reads `.env` and supplies its development password to the containers. A directly launched JVM reads environment variables from its own process environment. Keep deployment credentials in the deployment secret store.
 
@@ -76,4 +81,8 @@ Use the Phase 3 guide for order creation and idempotency. On the current build, 
 
 Riders send authenticated updates to `POST /api/riders/{id}/location`. Each successful ping replaces their Redis GEO location and refreshes their heartbeat. [Manual rider location guide](docs/phase-5-postman.md)
 
-See the implementation and verification reports. [Phase 1](docs/phase-1-report.md) · [Phase 2](docs/phase-2-report.md) · [Phase 3](docs/phase-3-report.md) · [Phase 4](docs/phase-4-report.md) · [Phase 5](docs/phase-5-report.md)
+## Test dispatch
+
+READY orders enter a durable PostgreSQL work queue. Dispatch picks up Redis signals in the background, offers the order to an online rider with capacity, and records acceptance atomically. [Manual dispatch qualification](docs/phase-6-postman.md)
+
+See the implementation and verification reports. [Phase 1](docs/phase-1-report.md) · [Phase 2](docs/phase-2-report.md) · [Phase 3](docs/phase-3-report.md) · [Phase 4](docs/phase-4-report.md) · [Phase 5](docs/phase-5-report.md) · [Phase 6](docs/phase-6-report.md)

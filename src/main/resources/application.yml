@@ -31,6 +31,10 @@ spring:
         enabled: false
   lifecycle:
     timeout-per-shutdown-phase: 30s
+  task:
+    scheduling:
+      pool:
+        size: 2
 
 server:
   port: ${PORT:8080}
@@ -64,3 +68,9 @@ tomato:
     webhook-tolerance-seconds: ${TOMATO_PAYMENT_WEBHOOK_TOLERANCE_SECONDS:300}
   rider:
     heartbeat-timeout-seconds: ${TOMATO_RIDER_HEARTBEAT_TIMEOUT_SECONDS:60}
+  dispatch:
+    radius-meters: ${TOMATO_DISPATCH_RADIUS_METERS:3000}
+    offer-seconds: ${TOMATO_DISPATCH_OFFER_SECONDS:30}
+    retry-millis: ${TOMATO_DISPATCH_RETRY_MILLIS:1000}
+    poll-millis: ${TOMATO_DISPATCH_POLL_MILLIS:250}
+    batch-size: ${TOMATO_DISPATCH_BATCH_SIZE:32}

@@ -3,6 +3,7 @@ package com.tomato.live.order;
 import com.tomato.live.actor.ActorRepository;
 import com.tomato.live.actor.ActorRole;
 import com.tomato.live.auth.AuthenticatedActor;
+import com.tomato.live.dispatch.DispatchRepository;
 import com.tomato.live.payment.VerifiedPaymentRepository;
 import com.tomato.live.web.ApiException;
 import java.math.BigDecimal;
@@ -21,11 +22,14 @@ public class OrderService {
     private final OrderRepository orders;
     private final ActorRepository actors;
     private final VerifiedPaymentRepository payments;
+    private final DispatchRepository dispatch;
 
-    OrderService(OrderRepository orders, ActorRepository actors, VerifiedPaymentRepository payments) {
+    OrderService(OrderRepository orders, ActorRepository actors, VerifiedPaymentRepository payments,
+                 DispatchRepository dispatch) {
         this.orders = orders;
         this.actors = actors;
         this.payments = payments;
+        this.dispatch = dispatch;
     }
 
     @Transactional(isolation = Isolation.READ_COMMITTED)
@@ -47,16 +51,17 @@ public class OrderService {
                 request.total(), request.deliveryLat(), request.deliveryLng(), key) == 1;
         // READ COMMITTED gives this statement a new snapshot if a competing insert won.
         CustomerOrder order = orders.findByCustomerIdAndIdempotencyKey(caller.id(), key).orElseThrow();
-        return inserted ? new Creation(OrderResponse.from(order), true) : replay(order, request);
+        return inserted ? new Creation(OrderResponse.from(order, null), true) : replay(order, request);
     }
 
-    @Transactional(readOnly = true)
+    @Transactional(readOnly = true, isolation = Isolation.REPEATABLE_READ)
     public OrderResponse get(AuthenticatedActor caller, UUID id) {
         CustomerOrder order = orders.findById(id).orElseThrow(OrderService::notFound);
-        if (caller.role() != ActorRole.ADMIN && !owns(caller, order)) {
+        UUID riderId = dispatch.assignedRider(id);
+        if (caller.role() != ActorRole.ADMIN && !owns(caller, order, riderId)) {
             throw new AccessDeniedException("The order belongs to another actor.");
         }
-        return OrderResponse.from(order);
+        return OrderResponse.from(order, riderId);
     }
 
     @Transactional(isolation = Isolation.READ_COMMITTED)
@@ -66,13 +71,14 @@ public class OrderService {
         }
 
         CustomerOrder order = orders.findByIdForUpdate(id).orElseThrow(OrderService::notFound);
-        if (!owns(caller, order)) {
+        UUID riderId = dispatch.assignedRider(id);
+        if (!owns(caller, order, riderId)) {
             throw new AccessDeniedException("The order belongs to another actor.");
         }
 
         OrderStatus current = order.getStatus();
         if (current == target) {
-            return OrderResponse.from(order);
+            return OrderResponse.from(order, riderId);
         }
         if (!current.canTransitionTo(target)
                 || (caller.role() == ActorRole.CUSTOMER && current != OrderStatus.PLACED)) {
@@ -85,7 +91,12 @@ public class OrderService {
                     "The order must have a verified payment before acceptance.");
         }
         order.changeStatus(target);
-        return OrderResponse.from(order);
+        if (target == OrderStatus.READY) {
+            dispatch.registerReady(id);
+        } else if (target == OrderStatus.DELIVERED) {
+            dispatch.complete(id, riderId);
+        }
+        return OrderResponse.from(order, riderId);
     }
 
     @Transactional(propagation = Propagation.MANDATORY)
@@ -101,11 +112,12 @@ public class OrderService {
         return actors.findById(id).filter(actor -> actor.getRole() == expected).isPresent();
     }
 
-    private static boolean owns(AuthenticatedActor caller, CustomerOrder order) {
+    private static boolean owns(AuthenticatedActor caller, CustomerOrder order, UUID riderId) {
         return switch (caller.role()) {
             case CUSTOMER -> caller.id().equals(order.getCustomerId());
             case RESTAURANT -> caller.id().equals(order.getRestaurantId());
-            case RIDER, ADMIN -> false;
+            case RIDER -> caller.id().equals(riderId);
+            case ADMIN -> false;
         };
     }
 
@@ -114,11 +126,12 @@ public class OrderService {
             case CUSTOMER -> target == OrderStatus.CANCELLED;
             case RESTAURANT -> target == OrderStatus.ACCEPTED || target == OrderStatus.READY
                     || target == OrderStatus.CANCELLED;
-            case RIDER, ADMIN -> false;
+            case RIDER -> target == OrderStatus.PICKED_UP || target == OrderStatus.DELIVERED;
+            case ADMIN -> false;
         };
     }
 
-    private static Creation replay(CustomerOrder order, CreateOrderRequest request) {
+    private Creation replay(CustomerOrder order, CreateOrderRequest request) {
         if (!order.getRestaurantId().equals(request.restaurantId())
                 || order.getTotal().compareTo(request.total()) != 0
                 || order.getDeliveryLat().compareTo(request.deliveryLat()) != 0
@@ -126,7 +139,7 @@ public class OrderService {
             throw new ApiException(HttpStatus.CONFLICT, "IDEMPOTENCY_CONFLICT",
                     "This Idempotency-Key is already associated with different order details.");
         }
-        return new Creation(OrderResponse.from(order), false);
+        return new Creation(OrderResponse.from(order, dispatch.assignedRider(order.getId())), false);
     }
 
     private static ApiException notFound() {
