@@ -9,7 +9,7 @@ import java.time.Instant;
 import java.util.UUID;
 
 @JsonInclude(JsonInclude.Include.ALWAYS)
-record TrackingSnapshot(
+public record TrackingSnapshot(
         @JsonProperty("order_id") UUID orderId,
         OrderStatus status,
         @JsonProperty("rider_id") @Schema(nullable = true) UUID riderId,
@@ -23,6 +23,6 @@ record TrackingSnapshot(
         return status == OrderStatus.DELIVERED || status == OrderStatus.CANCELLED;
     }
 
-    record Position(double lat, double lng) {
+    public record Position(double lat, double lng) {
     }
 }

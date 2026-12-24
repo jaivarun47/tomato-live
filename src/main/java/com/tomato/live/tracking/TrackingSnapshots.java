@@ -1,17 +1,12 @@
 package com.tomato.live.tracking;
 
 import com.tomato.live.order.OrderStatus;
-import com.tomato.live.rider.RiderLocations;
-import com.tomato.live.rider.RiderLocations.Location;
-import com.tomato.live.rider.RiderLocations.TrackingLocation;
+import com.tomato.live.tracking.TrackingProjection.Order;
 import com.tomato.live.tracking.TrackingSnapshot.Position;
 import com.tomato.live.web.ApiException;
 import java.util.Collection;
-import java.util.HashMap;
-import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
-import java.util.Set;
 import java.util.UUID;
 import org.springframework.http.HttpStatus;
 import org.springframework.jdbc.core.simple.JdbcClient;
@@ -32,74 +27,35 @@ class TrackingSnapshots {
             """;
 
     private final JdbcClient jdbc;
-    private final RiderLocations locations;
-    private final EtaEstimator eta;
+    private final TrackingProjection projection;
 
-    TrackingSnapshots(JdbcClient jdbc, RiderLocations locations, EtaEstimator eta) {
+    TrackingSnapshots(JdbcClient jdbc, TrackingProjection projection) {
         this.jdbc = jdbc;
-        this.locations = locations;
-        this.eta = eta;
+        this.projection = projection;
     }
 
     TrackingSnapshot initial(UUID orderId, UUID customerId) {
-        Order order = load(List.of(orderId)).stream().findFirst().orElseThrow(() ->
+        OwnedOrder row = load(List.of(orderId)).stream().findFirst().orElseThrow(() ->
                 new ApiException(HttpStatus.NOT_FOUND, "NOT_FOUND", "The requested resource was not found."));
-        if (!order.customerId().equals(customerId)) {
+        if (!row.customerId().equals(customerId)) {
             throw new ApiException(HttpStatus.FORBIDDEN, "FORBIDDEN", "You do not have permission to perform this action.");
         }
-        return assemble(List.of(order)).get(orderId);
+        return projection.read(row.order());
     }
 
     Map<UUID, TrackingSnapshot> current(Collection<UUID> orderIds) {
-        return assemble(load(orderIds));
+        return projection.read(load(orderIds).stream().map(OwnedOrder::order).toList());
     }
 
-    private List<Order> load(Collection<UUID> orderIds) {
-        return jdbc.sql(SELECT).param("ids", orderIds).query((row, index) -> new Order(
-                row.getObject("id", UUID.class), row.getObject("customer_id", UUID.class),
-                OrderStatus.valueOf(row.getString("status")), row.getObject("rider_id", UUID.class),
-                new Position(row.getDouble("latitude"), row.getDouble("longitude")),
-                new Position(row.getDouble("delivery_lat"), row.getDouble("delivery_lng")))).list();
+    private List<OwnedOrder> load(Collection<UUID> orderIds) {
+        return jdbc.sql(SELECT).param("ids", orderIds).query((row, index) -> new OwnedOrder(
+                row.getObject("customer_id", UUID.class),
+                new Order(row.getObject("id", UUID.class), OrderStatus.valueOf(row.getString("status")),
+                        row.getObject("rider_id", UUID.class),
+                        new Position(row.getDouble("latitude"), row.getDouble("longitude")),
+                        new Position(row.getDouble("delivery_lat"), row.getDouble("delivery_lng"))))).list();
     }
 
-    private Map<UUID, TrackingSnapshot> assemble(List<Order> orders) {
-        Set<UUID> riderIds = new HashSet<>();
-        for (Order order : orders) {
-            if (order.showsLiveRider()) {
-                riderIds.add(order.riderId());
-            }
-        }
-        Map<UUID, TrackingLocation> riderTracking;
-        boolean redisAvailable = true;
-        try {
-            riderTracking = locations.trackingLocations(riderIds);
-        } catch (ApiException ex) {
-            if (!ex.code().equals("RIDER_LOCATION_UNAVAILABLE")) {
-                throw ex;
-            }
-            redisAvailable = false;
-            riderTracking = Map.of();
-        }
-
-        Map<UUID, TrackingSnapshot> result = new HashMap<>();
-        for (Order order : orders) {
-            TrackingLocation tracking = order.showsLiveRider() ? riderTracking.get(order.riderId()) : null;
-            Location location = tracking == null ? null : tracking.location();
-            Position position = location == null ? null : new Position(location.lat(), location.lng());
-            Boolean online = redisAvailable && order.showsLiveRider() ? tracking != null && tracking.online() : null;
-            Position livePosition = Boolean.TRUE.equals(online) ? position : null;
-            result.put(order.id(), new TrackingSnapshot(order.id(), order.status(), order.riderId(), position,
-                    location == null ? null : location.lastHeartbeat(), online,
-                    eta.seconds(order.status(), livePosition, order.restaurant(), order.delivery())));
-        }
-        return result;
-    }
-
-    private record Order(UUID id, UUID customerId, OrderStatus status, UUID riderId, Position restaurant,
-                         Position delivery) {
-
-        boolean showsLiveRider() {
-            return riderId != null && (status == OrderStatus.READY || status == OrderStatus.PICKED_UP);
-        }
+    private record OwnedOrder(UUID customerId, Order order) {
     }
 }

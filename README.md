@@ -1,6 +1,6 @@
 # Tomato Live
 
-Tomato Live is a modular Spring Boot backend for order dispatch and live tracking. It provides actor provisioning, bearer JWT authentication, idempotent orders, signed payment webhooks, live rider presence, asynchronous rider assignment, and customer tracking with live ETA.
+Tomato Live is a modular Spring Boot backend for order dispatch, live tracking and customer support. It provides actor provisioning, bearer JWT authentication, idempotent orders, signed payment webhooks, live rider presence, asynchronous rider assignment, and customer tracking with live ETA.
 
 ## Run locally with Docker Compose
 
@@ -66,6 +66,12 @@ To run the JAR outside Compose, configure reachable PostgreSQL and Redis instanc
 | `TOMATO_TRACKING_KEEPALIVE_SECONDS` | Idle stream keepalive interval. Defaults to 10. Accepts 1–60. |
 | `TOMATO_TRACKING_LIFETIME_SECONDS` | Maximum stream lifetime, further limited by JWT expiry. Defaults to 300. Accepts 1–3600. |
 | `TOMATO_TRACKING_MAX_CONNECTIONS` | Maximum simultaneous tracking streams per app instance. Defaults to 512. Accepts 1–4096. |
+| `TOMATO_SUPPORT_AI_ENABLED` | Enables optional model inference. Defaults to `false`. Support uses the grounded fallback by default. |
+| `TOMATO_SUPPORT_AI_BASE_URL` | OpenAI-compatible base URL ending in the provider's API prefix, such as `https://api.openai.com/v1`. Blank by default. |
+| `TOMATO_SUPPORT_AI_API_KEY`, `TOMATO_SUPPORT_AI_MODEL` | Server-side provider key and a model that supports Chat Completions function tools. Both are blank by default. |
+| `TOMATO_SUPPORT_AI_TIMEOUT_SECONDS` | Overall time budget for the model flow, defaults to 15. Accepts 1–30. |
+| `TOMATO_SUPPORT_AI_MAX_TOOL_ROUNDS` | Maximum rounds of model tool calls, defaults to 3. Accepts 1–5. |
+| `TOMATO_SUPPORT_AI_MAX_CONCURRENT` | Maximum simultaneous model flows per instance, defaults to 8. Accepts 1–32. |
 
 Compose reads `.env` and supplies its development password to the containers. A directly launched JVM reads environment variables from its own process environment. Keep deployment credentials in the deployment secret store.
 
@@ -120,4 +126,18 @@ READY ETA includes rider to restaurant and restaurant to destination. After pick
 
 Terminal `DELIVERED` and `CANCELLED` events suppress rider location and its timestamp and close the stream. Other closures can be retried with backoff and a valid token for a fresh snapshot. Polling can coalesce rapid changes and there is no historical replay. For a browser client, use `fetch` with `Authorization: Bearer …` and an SSE parser that reads the streaming response body. The native `EventSource` constructor has no option for custom request headers. [EventSource constructor](https://developer.mozilla.org/en-US/docs/Web/API/EventSource/EventSource) · [Tracking setup](docs/phase-7-postman.md) · [Tracking resilience checks](docs/phase-7.1-postman.md)
 
-See the implementation and verification reports. [Phase 1](docs/phase-1-report.md) · [Phase 2](docs/phase-2-report.md) · [Phase 3](docs/phase-3-report.md) · [Phase 4](docs/phase-4-report.md) · [Phase 5](docs/phase-5-report.md) · [Phase 6](docs/phase-6-report.md) · [Phase 7](docs/phase-7-report.md) · [Phase 7.1](docs/phase-7.1-report.md)
+## Ask about an order
+
+Send `POST /api/support/ask` with the owning customer's Bearer token and `Content-Type: application/json`. The question must contain 1–500 characters and include non-whitespace text.
+
+```json
+{"order_id":"4d341161-0561-42b8-89dd-7e0c8126ebbb","question":"Where is my order and why is it late?"}
+```
+
+The response includes `answer`, `order_status`, `fulfilment_stage`, `delay_reason`, `lateness`, verified payment and dispatch state, `evidence_at`, tracking `evidence`, `tools_used` and `response_mode`. The stage describes fulfilment. A non-null delay reason describes an observed issue such as an expired offer or stale tracking. The app has no promised delivery deadline, so `lateness` is `NO_PROMISED_DEADLINE`.
+
+Tracking evidence includes rider assignment, tri-state presence, location freshness, its UTC timestamp and an optional straight-line ETA. Read-only backend tools establish the evidence even when the model is disabled or unavailable. The response says `FALLBACK` in that case and `AI` after a validated model tool-calling exchange. Live model use requires an API key for the configured provider. The provider receives the customer question and minimized tool results. [Support contract and qualification](docs/phase-8-report.md) · [Postman and provider setup](docs/phase-8-postman.md)
+
+For Gemini, use `https://generativelanguage.googleapis.com/v1beta/openai/` as the API base. `gemini-3.5-flash-lite` is a candidate found during manual account qualification. The adapter replays optional Gemini thought signatures on their original tool calls. AI stays disabled by default. [Google OpenAI compatibility documentation](https://ai.google.dev/gemini-api/docs/openai) · [Gemini manual requalification](docs/phase-8-postman.md#6-repeat-live-qualification-in-the-existing-phase-8-project)
+
+See the implementation and verification reports. [Phase 1](docs/phase-1-report.md) · [Phase 2](docs/phase-2-report.md) · [Phase 3](docs/phase-3-report.md) · [Phase 4](docs/phase-4-report.md) · [Phase 5](docs/phase-5-report.md) · [Phase 6](docs/phase-6-report.md) · [Phase 7](docs/phase-7-report.md) · [Phase 7.1](docs/phase-7.1-report.md) · [Phase 8](docs/phase-8-report.md)

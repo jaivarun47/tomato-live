@@ -81,3 +81,12 @@ tomato:
     keepalive-seconds: ${TOMATO_TRACKING_KEEPALIVE_SECONDS:10}
     lifetime-seconds: ${TOMATO_TRACKING_LIFETIME_SECONDS:300}
     max-connections: ${TOMATO_TRACKING_MAX_CONNECTIONS:512}
+  support:
+    ai:
+      enabled: ${TOMATO_SUPPORT_AI_ENABLED:false}
+      base-url: ${TOMATO_SUPPORT_AI_BASE_URL:}
+      api-key: ${TOMATO_SUPPORT_AI_API_KEY:}
+      model: ${TOMATO_SUPPORT_AI_MODEL:}
+      timeout-seconds: ${TOMATO_SUPPORT_AI_TIMEOUT_SECONDS:15}
+      max-tool-rounds: ${TOMATO_SUPPORT_AI_MAX_TOOL_ROUNDS:3}
+      max-concurrent: ${TOMATO_SUPPORT_AI_MAX_CONCURRENT:8}
