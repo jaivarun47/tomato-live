@@ -2,7 +2,11 @@ package com.tomato.live.rider;
 
 import com.tomato.live.web.ApiException;
 import java.time.Instant;
+import java.util.ArrayList;
+import java.util.Collection;
+import java.util.HashMap;
 import java.util.List;
+import java.util.Map;
 import java.util.Optional;
 import java.util.UUID;
 import org.springframework.beans.factory.annotation.Value;
@@ -19,6 +23,7 @@ public class RiderLocations {
     static final String MAX_LATITUDE = "85.05112878";
     static final String GEO_KEY = "tomato:rider:{locations}:geo";
     static final String HEARTBEAT_KEY = "tomato:rider:{locations}:heartbeat";
+    private static final String LAST_KNOWN_PREFIX = "tomato:rider:{locations}:last:";
 
     private static final double LATITUDE_LIMIT = Double.parseDouble(MAX_LATITUDE);
     private static final String INGEST_CLEANUP_LIMIT = "16";
@@ -28,24 +33,34 @@ public class RiderLocations {
             new ClassPathResource("redis/rider-location-write.lua"), Long.class);
     private static final RedisScript<List> READ = RedisScript.of(
             new ClassPathResource("redis/rider-location-read.lua"), List.class);
+    private static final RedisScript<List> TRACKING_READ = RedisScript.of(
+            new ClassPathResource("redis/rider-tracking-read.lua"), List.class);
     private static final RedisScript<List> NEARBY = RedisScript.of(
             new ClassPathResource("redis/rider-location-nearby.lua"), List.class);
 
     private final StringRedisTemplate redis;
     private final String timeoutMillis;
+    private final String retentionMillis;
 
-    RiderLocations(StringRedisTemplate redis, @Value("${tomato.rider.heartbeat-timeout-seconds}") long timeoutSeconds) {
+    RiderLocations(StringRedisTemplate redis, @Value("${tomato.rider.heartbeat-timeout-seconds}") long timeoutSeconds,
+                   @Value("${tomato.tracking.last-known-retention-seconds}") long retentionSeconds) {
         if (timeoutSeconds < 1 || timeoutSeconds > 86_400) {
             throw new IllegalArgumentException("Rider heartbeat timeout must be between 1 and 86400 seconds.");
         }
+        if (retentionSeconds < timeoutSeconds || retentionSeconds > 604_800) {
+            throw new IllegalArgumentException("Last-known location retention must be at least the heartbeat timeout "
+                    + "and at most 604800 seconds.");
+        }
         this.redis = redis;
         timeoutMillis = Long.toString(timeoutSeconds * 1000);
+        retentionMillis = Long.toString(retentionSeconds * 1000);
     }
 
     void update(UUID riderId, double latitude, double longitude) {
         validateCoordinates(latitude, longitude);
-        long written = execute(WRITE, timeoutMillis, INGEST_CLEANUP_LIMIT, riderId.toString(),
-                Double.toString(longitude), Double.toString(latitude));
+        long written = execute(WRITE, List.of(GEO_KEY, HEARTBEAT_KEY, LAST_KNOWN_PREFIX + riderId),
+                timeoutMillis, INGEST_CLEANUP_LIMIT, riderId.toString(), Double.toString(longitude),
+                Double.toString(latitude), retentionMillis);
         if (written != 1) {
             throw unavailable();
         }
@@ -54,11 +69,35 @@ public class RiderLocations {
     /** Returns the latest coordinates only while the rider's heartbeat is fresh. */
     public Optional<Location> latest(UUID riderId) {
         List<?> result = execute(READ, timeoutMillis, riderId.toString());
-        if (result.isEmpty()) {
-            return Optional.empty();
+        return result.isEmpty() ? Optional.empty() : Optional.of(parseLocation((List<?>) result.getFirst(), 1));
+    }
+
+    /** Reads retained points and their live presence together. A missing entry was offline and had no retained point. */
+    public Map<UUID, TrackingLocation> trackingLocations(Collection<UUID> riderIds) {
+        if (riderIds.isEmpty()) {
+            return Map.of();
         }
-        return Optional.of(new Location(Double.parseDouble((String) result.get(0)),
-                Double.parseDouble((String) result.get(1)), parseHeartbeat(result.get(2))));
+        List<String> keys = new ArrayList<>(riderIds.size() + KEYS.size());
+        keys.addAll(KEYS);
+        List<String> arguments = new ArrayList<>(riderIds.size() + 1);
+        arguments.add(timeoutMillis);
+        for (UUID id : riderIds) {
+            keys.add(LAST_KNOWN_PREFIX + id);
+            arguments.add(id.toString());
+        }
+        List<?> result = execute(TRACKING_READ, keys, arguments.toArray(String[]::new));
+        Map<UUID, TrackingLocation> locations = new HashMap<>();
+        for (Object entry : result) {
+            List<?> row = (List<?>) entry;
+            locations.put(UUID.fromString((String) row.get(0)),
+                    new TrackingLocation(parseLocation(row, 2), ((Long) row.get(1)) == 1));
+        }
+        return locations;
+    }
+
+    private static Location parseLocation(List<?> row, int offset) {
+        return new Location(Double.parseDouble((String) row.get(offset)), Double.parseDouble((String) row.get(offset + 1)),
+                parseHeartbeat(row.get(offset + 2)));
     }
 
     public boolean isOnline(UUID riderId) {
@@ -85,9 +124,13 @@ public class RiderLocations {
     }
 
     private <T> T execute(RedisScript<T> script, String... args) {
+        return execute(script, KEYS, args);
+    }
+
+    private <T> T execute(RedisScript<T> script, List<String> keys, String... args) {
         T result;
         try {
-            result = redis.execute(script, KEYS, (Object[]) args);
+            result = redis.execute(script, keys, (Object[]) args);
         } catch (DataAccessException ex) {
             throw unavailable();
         }
@@ -114,6 +157,9 @@ public class RiderLocations {
     }
 
     public record Location(double lat, double lng, Instant lastHeartbeat) {
+    }
+
+    public record TrackingLocation(Location location, boolean online) {
     }
 
     public record NearbyRider(UUID riderId, double distanceMeters, Instant lastHeartbeat) {

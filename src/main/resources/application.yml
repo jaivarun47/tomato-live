@@ -74,3 +74,10 @@ tomato:
     retry-millis: ${TOMATO_DISPATCH_RETRY_MILLIS:1000}
     poll-millis: ${TOMATO_DISPATCH_POLL_MILLIS:250}
     batch-size: ${TOMATO_DISPATCH_BATCH_SIZE:32}
+  tracking:
+    last-known-retention-seconds: ${TOMATO_TRACKING_LAST_KNOWN_RETENTION_SECONDS:86400}
+    eta-speed-kmh: ${TOMATO_TRACKING_ETA_SPEED_KMH:20}
+    poll-millis: ${TOMATO_TRACKING_POLL_MILLIS:1000}
+    keepalive-seconds: ${TOMATO_TRACKING_KEEPALIVE_SECONDS:10}
+    lifetime-seconds: ${TOMATO_TRACKING_LIFETIME_SECONDS:300}
+    max-connections: ${TOMATO_TRACKING_MAX_CONNECTIONS:512}

@@ -1,4 +1,5 @@
--- KEYS: GEO index and heartbeat ZSET. ARGV: timeout ms, batch limit, optional rider/lng/lat.
+-- KEYS: GEO index, heartbeat ZSET, optional last-known key.
+-- ARGV: timeout ms, batch limit, optional rider/lng/lat/retention ms.
 local geo_type = redis.call('TYPE', KEYS[1]).ok
 local heartbeat_type = redis.call('TYPE', KEYS[2]).ok
 if (geo_type ~= 'none' and geo_type ~= 'zset') or (heartbeat_type ~= 'none' and heartbeat_type ~= 'zset') then
@@ -29,5 +30,7 @@ end
 -- leaving an expired, cleanable member if a write fails partway through.
 redis.call('ZADD', KEYS[2], 0, rider)
 redis.call('GEOADD', KEYS[1], ARGV[4], ARGV[5], rider)
+local position = redis.call('GEOPOS', KEYS[1], rider)[1]
+redis.call('SET', KEYS[3], now .. '|' .. position[2] .. '|' .. position[1], 'PX', ARGV[6])
 redis.call('ZADD', KEYS[2], now, rider)
 return 1

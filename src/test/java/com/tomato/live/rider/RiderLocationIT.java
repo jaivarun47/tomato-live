@@ -195,7 +195,7 @@ class RiderLocationIT {
     @Test
     void configuredShortTimeoutExpiresWithoutCleanupAndAllowsRecovery() {
         UUID id = riders(1).getFirst().id();
-        RiderLocations shortWindow = new RiderLocations(redis, 1);
+        RiderLocations shortWindow = new RiderLocations(redis, 1, 86_400);
         shortWindow.update(id, LAT, LNG);
         assertThat(shortWindow.isOnline(id)).isTrue();
         await().atMost(Duration.ofSeconds(4)).until(() -> !shortWindow.isOnline(id));

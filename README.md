@@ -1,6 +1,6 @@
 # Tomato Live
 
-Tomato Live is a modular Spring Boot backend for order dispatch and live tracking. It provides actor provisioning, bearer JWT authentication, idempotent orders, signed payment webhooks, live rider presence, and asynchronous rider assignment. Customer tracking and support follow in later phases.
+Tomato Live is a modular Spring Boot backend for order dispatch and live tracking. It provides actor provisioning, bearer JWT authentication, idempotent orders, signed payment webhooks, live rider presence, asynchronous rider assignment, and customer tracking with live ETA.
 
 ## Run locally with Docker Compose
 
@@ -60,6 +60,12 @@ To run the JAR outside Compose, configure reachable PostgreSQL and Redis instanc
 | `TOMATO_DISPATCH_RETRY_MILLIS` | Delay before retrying a job without an eligible rider. Defaults to 1000. |
 | `TOMATO_DISPATCH_POLL_MILLIS` | Background queue and recovery poll delay. Defaults to 250. |
 | `TOMATO_DISPATCH_BATCH_SIZE` | Maximum jobs submitted per worker cycle. Defaults to 32. |
+| `TOMATO_TRACKING_ETA_SPEED_KMH` | Average speed for geographical ETA. Defaults to 20. Accepts 0.1–150. |
+| `TOMATO_TRACKING_LAST_KNOWN_RETENTION_SECONDS` | Expiration for the last recorded rider point, measured from the ping. Defaults to 86,400 seconds. Must be at least the heartbeat timeout and at most 604,800 seconds. |
+| `TOMATO_TRACKING_POLL_MILLIS` | Delay between tracking refreshes. Defaults to 1000. Accepts 50–5000. |
+| `TOMATO_TRACKING_KEEPALIVE_SECONDS` | Idle stream keepalive interval. Defaults to 10. Accepts 1–60. |
+| `TOMATO_TRACKING_LIFETIME_SECONDS` | Maximum stream lifetime, further limited by JWT expiry. Defaults to 300. Accepts 1–3600. |
+| `TOMATO_TRACKING_MAX_CONNECTIONS` | Maximum simultaneous tracking streams per app instance. Defaults to 512. Accepts 1–4096. |
 
 Compose reads `.env` and supplies its development password to the containers. A directly launched JVM reads environment variables from its own process environment. Keep deployment credentials in the deployment secret store.
 
@@ -85,4 +91,33 @@ Riders send authenticated updates to `POST /api/riders/{id}/location`. Each succ
 
 READY orders enter a durable PostgreSQL work queue. Dispatch picks up Redis signals in the background, offers the order to an online rider with capacity, and records acceptance atomically. [Manual dispatch qualification](docs/phase-6-postman.md)
 
-See the implementation and verification reports. [Phase 1](docs/phase-1-report.md) · [Phase 2](docs/phase-2-report.md) · [Phase 3](docs/phase-3-report.md) · [Phase 4](docs/phase-4-report.md) · [Phase 5](docs/phase-5-report.md) · [Phase 6](docs/phase-6-report.md)
+## Track an order
+
+`GET /api/orders/{id}/track` requires the owning customer's JWT and returns `text/event-stream`. Open it with a Bearer header. Keep the shell variable private.
+
+```powershell
+curl.exe -N -H "Accept: text/event-stream" -H "Authorization: Bearer $customerToken" "http://127.0.0.1:8080/api/orders/$orderId/track"
+```
+
+Each `tracking` event contains a complete snapshot. The first event gives the current state, then the server sends another when a field changes.
+
+```text
+event: tracking
+data: {"order_id":"4d341161-0561-42b8-89dd-7e0c8126ebbb","status":"PICKED_UP","rider_id":"361bfa24-0f99-4f66-88b0-1fada6dfa5e6","rider_location":{"lat":28.4744,"lng":77.504},"rider_location_updated_at":"2026-12-24T09:31:00.123Z","rider_online":false,"eta_seconds":null}
+
+```
+
+| Field | Meaning |
+| --- | --- |
+| `order_id`, `status` | Order UUID and current lifecycle status. Both are always present. |
+| `rider_id` | Assigned rider's UUID once the rider accepts the offer. Null before assignment, including while an offer is pending. |
+| `rider_location` | Latest available `{lat, lng}` while the assignment is active. An offline rider can still have a retained location. Null when the point is unavailable or tracking has ended. |
+| `rider_location_updated_at` | UTC time the server recorded the point, in ISO 8601 format. Null when the location is null. |
+| `rider_online` | True for fresh presence, false for a confirmed offline rider, null when presence is unknown or live tracking does not apply. |
+| `eta_seconds` | Nonnegative geographical travel estimate in whole seconds. Zero on delivery and null when unavailable or cancelled. |
+
+READY ETA includes rider to restaurant and restaurant to destination. After pickup it includes rider to destination only. The estimate uses straight-line distance and average speed and requires a fresh point. When the heartbeat expires, tracking keeps the retained location and its original timestamp and clears the ETA. Redis communication failure makes presence, location, timestamp and ETA null. Order status and the accepted rider ID remain available. When Redis responds again, the API uses the data still present there. A fresh rider ping restores live tracking after data loss.
+
+Terminal `DELIVERED` and `CANCELLED` events suppress rider location and its timestamp and close the stream. Other closures can be retried with backoff and a valid token for a fresh snapshot. Polling can coalesce rapid changes and there is no historical replay. For a browser client, use `fetch` with `Authorization: Bearer …` and an SSE parser that reads the streaming response body. The native `EventSource` constructor has no option for custom request headers. [EventSource constructor](https://developer.mozilla.org/en-US/docs/Web/API/EventSource/EventSource) · [Tracking setup](docs/phase-7-postman.md) · [Tracking resilience checks](docs/phase-7.1-postman.md)
+
+See the implementation and verification reports. [Phase 1](docs/phase-1-report.md) · [Phase 2](docs/phase-2-report.md) · [Phase 3](docs/phase-3-report.md) · [Phase 4](docs/phase-4-report.md) · [Phase 5](docs/phase-5-report.md) · [Phase 6](docs/phase-6-report.md) · [Phase 7](docs/phase-7-report.md) · [Phase 7.1](docs/phase-7.1-report.md)
