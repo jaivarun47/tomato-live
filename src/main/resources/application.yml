@@ -62,3 +62,5 @@ tomato:
   payment:
     webhook-secret: ${TOMATO_PAYMENT_WEBHOOK_SECRET:}
     webhook-tolerance-seconds: ${TOMATO_PAYMENT_WEBHOOK_TOLERANCE_SECONDS:300}
+  rider:
+    heartbeat-timeout-seconds: ${TOMATO_RIDER_HEARTBEAT_TIMEOUT_SECONDS:60}

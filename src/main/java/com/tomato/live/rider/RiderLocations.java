@@ -1,0 +1,121 @@
+package com.tomato.live.rider;
+
+import com.tomato.live.web.ApiException;
+import java.time.Instant;
+import java.util.List;
+import java.util.Optional;
+import java.util.UUID;
+import org.springframework.beans.factory.annotation.Value;
+import org.springframework.core.io.ClassPathResource;
+import org.springframework.dao.DataAccessException;
+import org.springframework.data.redis.core.StringRedisTemplate;
+import org.springframework.data.redis.core.script.RedisScript;
+import org.springframework.http.HttpStatus;
+import org.springframework.stereotype.Service;
+
+@Service
+public class RiderLocations {
+
+    static final String MAX_LATITUDE = "85.05112878";
+    static final String GEO_KEY = "tomato:rider:{locations}:geo";
+    static final String HEARTBEAT_KEY = "tomato:rider:{locations}:heartbeat";
+
+    private static final double LATITUDE_LIMIT = Double.parseDouble(MAX_LATITUDE);
+    private static final String INGEST_CLEANUP_LIMIT = "16";
+    private static final String MAINTENANCE_CLEANUP_LIMIT = "256";
+    private static final List<String> KEYS = List.of(GEO_KEY, HEARTBEAT_KEY);
+    private static final RedisScript<Long> WRITE = RedisScript.of(
+            new ClassPathResource("redis/rider-location-write.lua"), Long.class);
+    private static final RedisScript<List> READ = RedisScript.of(
+            new ClassPathResource("redis/rider-location-read.lua"), List.class);
+    private static final RedisScript<List> NEARBY = RedisScript.of(
+            new ClassPathResource("redis/rider-location-nearby.lua"), List.class);
+
+    private final StringRedisTemplate redis;
+    private final String timeoutMillis;
+
+    RiderLocations(StringRedisTemplate redis, @Value("${tomato.rider.heartbeat-timeout-seconds}") long timeoutSeconds) {
+        if (timeoutSeconds < 1 || timeoutSeconds > 86_400) {
+            throw new IllegalArgumentException("Rider heartbeat timeout must be between 1 and 86400 seconds.");
+        }
+        this.redis = redis;
+        timeoutMillis = Long.toString(timeoutSeconds * 1000);
+    }
+
+    void update(UUID riderId, double latitude, double longitude) {
+        validateCoordinates(latitude, longitude);
+        long written = execute(WRITE, timeoutMillis, INGEST_CLEANUP_LIMIT, riderId.toString(),
+                Double.toString(longitude), Double.toString(latitude));
+        if (written != 1) {
+            throw unavailable();
+        }
+    }
+
+    /** Returns the latest coordinates only while the rider's heartbeat is fresh. */
+    public Optional<Location> latest(UUID riderId) {
+        List<?> result = execute(READ, timeoutMillis, riderId.toString());
+        if (result.isEmpty()) {
+            return Optional.empty();
+        }
+        return Optional.of(new Location(Double.parseDouble((String) result.get(0)),
+                Double.parseDouble((String) result.get(1)), parseHeartbeat(result.get(2))));
+    }
+
+    public boolean isOnline(UUID riderId) {
+        return latest(riderId).isPresent();
+    }
+
+    /** Returns online riders in ascending distance order. Assignment capacity is checked by dispatch. */
+    public List<NearbyRider> nearby(double latitude, double longitude, double radiusMeters) {
+        validateCoordinates(latitude, longitude);
+        if (!Double.isFinite(radiusMeters) || radiusMeters <= 0) {
+            throw new IllegalArgumentException("Rider search radius must be a positive finite distance in meters.");
+        }
+        List<?> result = execute(NEARBY, timeoutMillis, Double.toString(longitude),
+                Double.toString(latitude), Double.toString(radiusMeters));
+        return result.stream().map(entry -> {
+            List<?> row = (List<?>) entry;
+            return new NearbyRider(UUID.fromString((String) row.get(0)), Double.parseDouble((String) row.get(1)),
+                    parseHeartbeat(row.get(2)));
+        }).toList();
+    }
+
+    long purgeExpired() {
+        return execute(WRITE, timeoutMillis, MAINTENANCE_CLEANUP_LIMIT);
+    }
+
+    private <T> T execute(RedisScript<T> script, String... args) {
+        T result;
+        try {
+            result = redis.execute(script, KEYS, (Object[]) args);
+        } catch (DataAccessException ex) {
+            throw unavailable();
+        }
+        if (result == null) {
+            throw unavailable();
+        }
+        return result;
+    }
+
+    private static Instant parseHeartbeat(Object value) {
+        return Instant.ofEpochMilli(Long.parseLong((String) value));
+    }
+
+    private static void validateCoordinates(double latitude, double longitude) {
+        if (!Double.isFinite(latitude) || Math.abs(latitude) > LATITUDE_LIMIT
+                || !Double.isFinite(longitude) || Math.abs(longitude) > 180) {
+            throw new IllegalArgumentException("Coordinates are outside the Redis GEO bounds.");
+        }
+    }
+
+    private static ApiException unavailable() {
+        return new ApiException(HttpStatus.SERVICE_UNAVAILABLE, "RIDER_LOCATION_UNAVAILABLE",
+                "Rider location data is temporarily unavailable.");
+    }
+
+    public record Location(double lat, double lng, Instant lastHeartbeat) {
+    }
+
+    public record NearbyRider(UUID riderId, double distanceMeters, Instant lastHeartbeat) {
+    }
+}

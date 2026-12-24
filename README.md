@@ -1,6 +1,6 @@
 # Tomato Live
 
-Tomato Live is a modular Spring Boot backend for order dispatch and live tracking. It provides actor provisioning, bearer JWT authentication, idempotent orders, and signed payment webhooks that gate order acceptance. Rider locations, dispatch, tracking, and support follow in later phases.
+Tomato Live is a modular Spring Boot backend for order dispatch and live tracking. It provides actor provisioning, bearer JWT authentication, idempotent orders, signed payment webhooks, and live rider locations and presence. Dispatch, tracking, and support follow in later phases.
 
 ## Run locally with Docker Compose
 
@@ -54,12 +54,13 @@ To run the JAR outside Compose, configure reachable PostgreSQL and Redis instanc
 | `TOMATO_AUTH_JWT_SECRET_BASE64` | Base64-encoded signing key of at least 32 random bytes. Required for issuing and accepting JWTs. |
 | `TOMATO_PAYMENT_WEBHOOK_SECRET` | Exact provider signing key. A blank key disables webhook processing. |
 | `TOMATO_PAYMENT_WEBHOOK_TOLERANCE_SECONDS` | Allowed past and future signature age, defaults to 300 seconds. |
+| `TOMATO_RIDER_HEARTBEAT_TIMEOUT_SECONDS` | Seconds without a successful location ping before a rider goes offline. Defaults to 60. |
 
 Compose reads `.env` and supplies its development password to the containers. A directly launched JVM reads environment variables from its own process environment. Keep deployment credentials in the deployment secret store.
 
 ## Persistence and deployment
 
-Flyway owns schema changes. Append new versioned migrations under `src/main/resources/db/migration/` and keep applied migrations immutable. Flyway creates the `tomato` schema on a fresh database and records version 1 in `tomato.flyway_schema_history`. Hibernate targets the same schema with `ddl-auto=validate`. PostgreSQL will own durable business state. Spring Data Redis provides a connection for future GEO and Streams operations.
+Flyway owns schema changes. Append new versioned migrations under `src/main/resources/db/migration/` and keep applied migrations immutable. Flyway creates the `tomato` schema on a fresh database and records applied versions in `tomato.flyway_schema_history`. Hibernate targets the same schema with `ddl-auto=validate`. PostgreSQL owns durable business state. Redis stores current rider positions in a GEO index and tracks heartbeat times in a sorted set.
 
 The Dockerfile builds a Linux image with a Java 21 runtime and a non-root application user. For AWS, the intended path is ECR for the image, ECS Fargate behind an HTTPS ALB, RDS for PostgreSQL, and a compatible ElastiCache endpoint. Keep database and cache endpoints private, configure TLS trust for the managed endpoints, and inject credentials from Secrets Manager. Use `/actuator/health/readiness` for ALB target checks. Before rolling out new migrations, agree on startup migration permissions and schema compatibility across application versions. [RDS PostgreSQL TLS](https://docs.aws.amazon.com/AmazonRDS/latest/UserGuide/ssl-certificate-rotation-postgresql.html) · [ElastiCache TLS](https://docs.aws.amazon.com/AmazonElastiCache/latest/dg/in-transit-encryption.html) · [ECS secret injection](https://docs.aws.amazon.com/AmazonECS/latest/developerguide/secrets-envvar-secrets-manager.html)
 
@@ -71,4 +72,8 @@ The evaluator hook is disabled by default. Enable it with a signing key to provi
 
 Use the Phase 3 guide for order creation and idempotency. On the current build, the owning restaurant needs a verified payment before it can accept an order. The Phase 4 guide covers the signed webhook and associated order checks. [Order creation guide](docs/phase-3-postman.md) · [Payment and order acceptance guide](docs/phase-4-postman.md)
 
-See the implementation and verification reports. [Phase 1](docs/phase-1-report.md) · [Phase 2](docs/phase-2-report.md) · [Phase 3](docs/phase-3-report.md) · [Phase 4](docs/phase-4-report.md)
+## Test rider locations
+
+Riders send authenticated updates to `POST /api/riders/{id}/location`. Each successful ping replaces their Redis GEO location and refreshes their heartbeat. [Manual rider location guide](docs/phase-5-postman.md)
+
+See the implementation and verification reports. [Phase 1](docs/phase-1-report.md) · [Phase 2](docs/phase-2-report.md) · [Phase 3](docs/phase-3-report.md) · [Phase 4](docs/phase-4-report.md) · [Phase 5](docs/phase-5-report.md)
