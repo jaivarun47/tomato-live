@@ -1,0 +1,301 @@
+import { execFileSync } from 'node:child_process'
+import { mkdirSync, readFileSync, readdirSync } from 'node:fs'
+import { join } from 'node:path'
+import { expect, test, type Page, type Response } from '@playwright/test'
+import type { Support } from '../src/types'
+
+const responseFor = (page: Page, regex: RegExp, method: string) => page.waitForResponse((response) =>
+  regex.test(new URL(response.url()).pathname) && response.request().method() === method)
+const go = (page: Page, role: string) =>
+  page.getByRole('navigation', { name: 'Workspaces' }).getByRole('button', { name: role, exact: true }).click()
+const card = (page: Page, title: string) => page.locator('section').filter({ has: page.getByRole('heading', { name: title, exact: true }) })
+
+async function provision(page: Page): Promise<Response> {
+  await page.getByRole('button', { name: 'Create demo actors' }).click()
+  const created = responseFor(page, /\/api\/eval\/actors$/, 'POST')
+  await page.getByRole('button', { name: 'Create demo actors' }).click()
+  const response = await created
+  expect(response.status()).toBe(200)
+  await expect(page.getByRole('heading', { name: 'Your orders' })).toBeVisible()
+  return response
+}
+
+async function capture(page: Page, file: string) {
+  const directory = process.env.PHASE10_SCREENSHOT_DIR
+  if (!directory) return
+  mkdirSync(directory, { recursive: true })
+  await page.evaluate(async () => { window.scrollTo(0, 0); await document.fonts.ready })
+  await page.screenshot({ path: join(directory, file), fullPage: true })
+}
+
+async function askSupport(page: Page): Promise<Support> {
+  await page.getByRole('button', { name: 'Where is my order?' }).click()
+  const response = responseFor(page, /\/api\/support\/ask$/, 'POST')
+  await page.getByRole('button', { name: 'Ask support' }).click()
+  const reply = await response
+  expect(reply.status()).toBe(200)
+  return await reply.json()
+}
+
+async function placeOrder(page: Page): Promise<string> {
+  const response = responseFor(page, /\/api\/orders$/, 'POST')
+  await page.getByRole('button', { name: 'Place order', exact: true }).click()
+  const placed = await response
+  expect(placed.status()).toBe(201)
+  return (await placed.json()).id as string
+}
+
+async function delayNextSupportReply(page: Page) {
+  // Pass the request through to the real backend, but control when the browser receives its reply.
+  let release = () => {}
+  const paused = new Promise<void>((resolve) => { release = resolve })
+  let captureReply: (reply: Support) => void = () => {}
+  const captured = new Promise<Support>((resolve) => { captureReply = resolve })
+  let finish = () => {}
+  const finished = new Promise<void>((resolve) => { finish = resolve })
+  await page.route('**/api/support/ask', async (route) => {
+    try {
+      const response = await route.fetch()
+      captureReply(await response.json())
+      await paused
+      await route.fulfill({ response })
+    } catch (error) {
+      // The browser may cancel the intercepted fetch during a scope change.
+      if (page.isClosed()) return
+      if (!(error instanceof Error) || !/aborted|canceled|cancelled|interception/i.test(error.message)) throw error
+    } finally {
+      finish()
+    }
+  }, { times: 1 })
+  return { captured, release, finished }
+}
+
+test('all four workspaces drive the real paid lifecycle', async ({ page }) => {
+  await page.goto('/')
+  await expect(page.getByRole('heading', { name: 'Your orders' })).toBeVisible()
+  await capture(page, 'customer-setup.png')
+  await provision(page)
+  await expect(page.getByLabel('Active customer')).toHaveValue(/^[0-9a-f-]{36}$/)
+
+  await go(page, 'Rider')
+  const ping = responseFor(page, /\/api\/riders\/[^/]+\/location$/, 'POST')
+  await page.getByRole('button', { name: 'Start simulated movement' }).click()
+  expect((await ping).status()).toBe(204)
+  await expect(page.getByText('Recent ping', { exact: true })).toBeVisible()
+  await go(page, 'Customer')
+  const first = responseFor(page, /\/api\/orders$/, 'POST')
+  await page.getByRole('button', { name: 'Place order', exact: true }).click()
+  const placed = await first
+  expect(placed.status()).toBe(201)
+  const order = await placed.json() as { id: string; total: number }
+  await expect(page.getByText('Live stream', { exact: true })).toBeVisible()
+  const duplicate = responseFor(page, /\/api\/orders$/, 'POST')
+  await page.getByRole('button', { name: 'Retry same submission' }).click()
+  const repeated = await duplicate
+  expect(repeated.status()).toBe(200)
+  expect((await repeated.json()).id).toBe(order.id)
+  expect(repeated.request().headers()['idempotency-key'] === placed.request().headers()['idempotency-key']).toBe(true)
+
+  await go(page, 'Restaurant')
+  const unpaid = responseFor(page, /\/status$/, 'POST')
+  await page.getByRole('button', { name: 'Accept paid order' }).click()
+  expect((await unpaid).status()).toBe(409)
+  await expect(page.getByRole('alert')).toContainText(/pay/i)
+  expect(Boolean(process.env.TOMATO_PAYMENT_WEBHOOK_SECRET)).toBe(true)
+  const paid = execFileSync('powershell.exe', ['-NoProfile', '-ExecutionPolicy', 'Bypass', '-File',
+    'scripts/pay-demo-order.ps1', '-OrderId', order.id, '-Amount', order.total.toFixed(2)], { encoding: 'utf8' })
+  expect(paid).toMatch(/acknowledged \(HTTP 2\d\d\)/)
+  await page.getByRole('button', { name: 'Accept paid order' }).click()
+  await page.getByRole('button', { name: 'Mark ready' }).click()
+
+  await go(page, 'Rider')
+  const offer = page.getByRole('button', { name: 'Accept offer' })
+  await expect(offer).toBeVisible({ timeout: 15_000 })
+  const accepted = responseFor(page, /\/offers\/[^/]+\/accept$/, 'POST')
+  await offer.click()
+  expect((await (await accepted).json()).order_id).toBe(order.id)
+  await expect(page.getByRole('button', { name: 'Mark picked up' })).toBeVisible()
+  await go(page, 'Customer')
+  const tracker = card(page, 'Live tracking')
+  await expect(tracker.getByText('Fresh position', { exact: true })).toBeVisible()
+  await expect(tracker.locator('[aria-current="step"]')).toContainText('Assigned')
+  await expect(tracker.getByText(/\d+ (min|sec)$/)).toBeVisible()
+
+  await go(page, 'Rider')
+  await page.getByRole('button', { name: 'Mark picked up' }).click()
+  await expect(page.getByRole('button', { name: 'Mark delivered' })).toBeVisible()
+  await go(page, 'Customer')
+  await expect(tracker.locator('[aria-current="step"]')).toContainText('Picked up')
+  const marker = tracker.getByText(/^-?\d+\.\d{5}, -?\d+\.\d{5}$/)
+  const initialPoint = await marker.textContent()
+  await expect(marker).not.toHaveText(initialPoint!, { timeout: 9_000 })
+  let supportCalls = 0
+  page.on('request', (request) => {
+    if (new URL(request.url()).pathname === '/api/support/ask') supportCalls++
+  })
+  const support = await askSupport(page)
+  const supportPanel = card(page, 'Order support')
+  const evidence = supportPanel.locator('time')
+  await expect(supportPanel).toContainText('FALLBACK')
+  await expect(supportPanel).toContainText(support.answer)
+  await expect(supportPanel).toContainText('Delay reason')
+  await expect(evidence).toHaveAttribute('datetime', support.evidence_at)
+  const originalEvidence = await supportPanel.locator('dl').innerText()
+  await capture(page, 'customer-live.png')
+
+  await go(page, 'Rider')
+  await page.getByRole('button', { name: 'Mark delivered' }).click()
+  await expect(card(page, 'Assigned orders')).toContainText('Delivered')
+  await go(page, 'Customer')
+  await expect(tracker.locator('[aria-current="step"]')).toContainText('Delivered')
+  await expect(tracker.getByText('Stream closed')).toBeVisible()
+  await expect(supportPanel).toContainText('Historical response.')
+  await expect(supportPanel).toContainText('Ask again for current information.')
+  await expect(supportPanel).toContainText(support.answer)
+  await expect(evidence).toHaveAttribute('datetime', support.evidence_at)
+  await expect(supportPanel.locator('dl')).toHaveText(originalEvidence, { useInnerText: true })
+  expect(supportCalls).toBe(1)
+  await capture(page, 'customer-delivered.png')
+  const currentSupport = await askSupport(page)
+  expect(currentSupport.order_status).toBe('DELIVERED')
+  await expect(supportPanel).toContainText(currentSupport.answer)
+  await expect(evidence).toHaveAttribute('datetime', currentSupport.evidence_at)
+  await expect(supportPanel.getByText('Historical response.')).toHaveCount(0)
+  expect(supportCalls).toBe(2)
+
+  await go(page, 'Admin')
+  await page.getByLabel('Admin bearer token').fill('invalid-session')
+  await page.getByRole('button', { name: 'Attach admin token' }).click()
+  await expect(page.getByRole('alert')).toContainText('unexpired admin token')
+  const adminToken = process.env.PHASE10_ADMIN_TOKEN
+  expect(Boolean(adminToken)).toBe(true)
+  await page.getByLabel('Admin bearer token').fill(adminToken!)
+  await page.getByRole('button', { name: 'Attach admin token' }).click()
+  await expect(card(page, 'Order inspection')).toContainText(order.id)
+  await expect(card(page, 'Order inspection')).toContainText('Delivered')
+  await expect(card(page, 'Backend health').getByText('UP', { exact: true })).toHaveCount(2)
+  await expect(card(page, 'Phase 9 qualification')).toContainText('Historical run')
+
+  let backgroundRequests = 0
+  page.on('request', (request) => {
+    if (/\/api\/riders\/[^/]+\/(offers|location)$/.test(new URL(request.url()).pathname)) backgroundRequests++
+  })
+  await go(page, 'Rider')
+  await page.getByRole('button', { name: 'End rider session' }).click()
+  await expect(page.getByText('No recent ping')).toBeVisible()
+  const stoppedAt = backgroundRequests
+  await page.waitForTimeout(5250)
+  expect(backgroundRequests).toBe(stoppedAt)
+  expect(await page.evaluate(() => localStorage.length + sessionStorage.length)).toBe(0)
+})
+
+for (const switchTo of ['another order', 'another customer'] as const) {
+  test('a delayed support reply is discarded after switching to ' + switchTo, async ({ page }) => {
+    await page.goto('/')
+    await provision(page)
+    const firstId = await placeOrder(page)
+    const panel = card(page, 'Order support')
+    let secondId: string
+    if (switchTo === 'another order') {
+      await page.getByRole('button', { name: 'Start a new order' }).click()
+      await page.getByRole('button', { name: /Longer delivery/ }).click()
+      secondId = await placeOrder(page)
+      await page.getByRole('button', { name: 'Track order ' + firstId.slice(0, 8).toUpperCase() }).click()
+    }
+
+    const delayed = await delayNextSupportReply(page)
+    try {
+      await page.getByRole('button', { name: 'Where is my order?' }).click()
+      await page.getByRole('button', { name: 'Ask support' }).click()
+      expect((await delayed.captured).order_id).toBe(firstId)
+      if (switchTo === 'another customer') {
+        await page.getByLabel('Active customer').selectOption({ label: 'Customer 02' })
+        secondId = await placeOrder(page)
+      } else {
+        await page.getByRole('button', { name: 'Track order ' + secondId!.slice(0, 8).toUpperCase() }).click()
+      }
+      const second = await askSupport(page)
+      expect(second.order_id).toBe(secondId!)
+      await expect(panel.locator('time')).toHaveAttribute('datetime', second.evidence_at)
+      delayed.release()
+      await delayed.finished
+      await expect(panel.locator('time')).toHaveAttribute('datetime', second.evidence_at)
+    } finally {
+      delayed.release()
+    }
+  })
+}
+
+test('a delayed reply is historical on arrival if its order has been cancelled', async ({ page }) => {
+  await page.goto('/')
+  await provision(page)
+  await placeOrder(page)
+  const delayed = await delayNextSupportReply(page)
+  try {
+    await page.getByRole('button', { name: 'Where is my order?' }).click()
+    await page.getByRole('button', { name: 'Ask support' }).click()
+    const original = await delayed.captured
+    expect(original.order_status).toBe('PLACED')
+    await page.getByText(/Test payment for #/).click()
+    await page.getByRole('button', { name: 'Cancel order' }).click()
+    await expect(card(page, 'Live tracking').getByText('Stream closed')).toBeVisible()
+    delayed.release()
+    const panel = card(page, 'Order support')
+    await expect(panel).toContainText('Historical response.')
+    await expect(panel).toContainText(original.answer)
+    await expect(panel.locator('time')).toHaveAttribute('datetime', original.evidence_at)
+  } finally {
+    delayed.release()
+  }
+})
+
+test('role switching enforces ownership and expiry clears the session UI', async ({ page }) => {
+  await page.clock.install()
+  await page.goto('/')
+  const response = await provision(page)
+  const { customers } = await response.json() as { customers: { id: string; token: string }[] }
+  const expiry = JSON.parse(Buffer.from(customers[0].token.split('.')[1], 'base64url').toString('utf8')).exp * 1000 as number
+  const posted = responseFor(page, /\/api\/orders$/, 'POST')
+  await page.getByRole('button', { name: 'Place order', exact: true }).click()
+  const placed = await posted
+  expect(placed.status()).toBe(201)
+  const order = await placed.json() as { id: string }
+  await expect(page.getByText('Live stream')).toBeVisible()
+  await page.getByLabel('Active customer').selectOption(customers[1].id)
+  await expect(page.getByText('No orders yet')).toBeVisible()
+  const otherCustomerStatus = await page.evaluate(async ({ id, bearer }) => {
+    const response = await fetch('/api/orders/' + id, { headers: { Authorization: 'Bearer ' + bearer } })
+    return response.status
+  }, { id: order.id, bearer: customers[1].token })
+  expect(otherCustomerStatus).toBe(403)
+  await page.getByLabel('Active customer').selectOption(customers[0].id)
+  await expect(page.getByText('Live stream')).toBeVisible()
+  const now = await page.evaluate(() => Date.now())
+  await page.clock.fastForward(Math.max(1, expiry - now + 1000))
+  await expect(page.getByRole('alert')).toContainText('expired or was rejected')
+  await expect(page.getByRole('button', { name: 'Place order', exact: true })).toBeDisabled()
+  await expect(page.getByText('Live stream')).toHaveCount(0)
+})
+
+test('mobile workspace fits the viewport', async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 844 })
+  await page.goto('/')
+  await expect(page.getByRole('heading', { name: 'Your orders' })).toBeVisible()
+  const fits = await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)
+  expect(fits).toBe(true)
+  await capture(page, 'customer-mobile.png')
+})
+
+test('the production assets exclude generated credentials and secret configuration', () => {
+  const credentials = [process.env.PHASE10_ADMIN_TOKEN, process.env.TOMATO_AUTH_JWT_SECRET_BASE64,
+    process.env.TOMATO_PAYMENT_WEBHOOK_SECRET, process.env.POSTGRES_PASSWORD]
+  expect(credentials.every(Boolean)).toBe(true)
+  const files = readdirSync('dist', { recursive: true }).map(String).filter((file) => /\.(html|js|css|map)$/.test(file))
+  expect(files.some((file) => file.endsWith('.js'))).toBe(true)
+  for (const file of files) {
+    const content = readFileSync(join('dist', file), 'utf8')
+    const hasCredentials = credentials.some((secret) => secret && content.includes(secret))
+    const hasSigningConfig = /TOMATO_(PAYMENT_WEBHOOK_SECRET|AUTH_JWT_SECRET_BASE64|SUPPORT_AI_API_KEY)/.test(content)
+    expect(hasCredentials || hasSigningConfig).toBe(false)
+  }
+})

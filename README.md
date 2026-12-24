@@ -148,4 +148,17 @@ The Python 3.11+ simulator drives the public API through order placement, verifi
 powershell.exe -NoProfile -File tools/load/run-phase9.ps1 -Profile smoke
 ```
 
-See the implementation and verification reports. [Phase 1](docs/phase-1-report.md) · [Phase 2](docs/phase-2-report.md) · [Phase 3](docs/phase-3-report.md) · [Phase 4](docs/phase-4-report.md) · [Phase 5](docs/phase-5-report.md) · [Phase 6](docs/phase-6-report.md) · [Phase 7](docs/phase-7-report.md) · [Phase 7.1](docs/phase-7.1-report.md) · [Phase 8](docs/phase-8-report.md)
+## Run the integrated demo
+
+The React frontend uses the existing API for customer, restaurant, rider and admin workspaces. The Windows demo starts a disposable loopback Compose project with evaluator provisioning enabled and external AI disabled. Test payment uses the signed webhook from a private PowerShell shell.
+
+~~~powershell
+Push-Location frontend
+npm.cmd ci
+Pop-Location
+powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\frontend\scripts\demo-stack.ps1
+~~~
+
+Open the loopback frontend URL printed by the script. See the [Phase 10 guide](docs/phase-10-guide.md) for the delivery walkthrough, automated qualification and same-origin build instructions. The [Phase 10 report](docs/phase-10-report.md) records the implementation and test evidence.
+
+See the implementation and verification reports. [Phase 1](docs/phase-1-report.md) · [Phase 2](docs/phase-2-report.md) · [Phase 3](docs/phase-3-report.md) · [Phase 4](docs/phase-4-report.md) · [Phase 5](docs/phase-5-report.md) · [Phase 6](docs/phase-6-report.md) · [Phase 7](docs/phase-7-report.md) · [Phase 7.1](docs/phase-7.1-report.md) · [Phase 8](docs/phase-8-report.md) · [Phase 9](docs/phase-9-report.md)
