@@ -140,4 +140,12 @@ Tracking evidence includes rider assignment, tri-state presence, location freshn
 
 For Gemini, use `https://generativelanguage.googleapis.com/v1beta/openai/` as the API base. `gemini-3.5-flash-lite` is a candidate found during manual account qualification. The adapter replays optional Gemini thought signatures on their original tool calls. AI stays disabled by default. [Google OpenAI compatibility documentation](https://ai.google.dev/gemini-api/docs/openai) · [Gemini manual requalification](docs/phase-8-postman.md#6-repeat-live-qualification-in-the-existing-phase-8-project)
 
+## Run the workload simulator
+
+The Python 3.11+ simulator drives the public API through order placement, verified payment, restaurant preparation, dispatch, pickup, delivery and live tracking. Start with the smoke workload. Each wrapper run creates a fresh loopback Compose project and writes JSON and Markdown under `target/phase9/`. [PowerShell execution guide](docs/phase-9-guide.md) · [Phase 9 qualification](docs/phase-9-report.md)
+
+```powershell
+powershell.exe -NoProfile -File tools/load/run-phase9.ps1 -Profile smoke
+```
+
 See the implementation and verification reports. [Phase 1](docs/phase-1-report.md) · [Phase 2](docs/phase-2-report.md) · [Phase 3](docs/phase-3-report.md) · [Phase 4](docs/phase-4-report.md) · [Phase 5](docs/phase-5-report.md) · [Phase 6](docs/phase-6-report.md) · [Phase 7](docs/phase-7-report.md) · [Phase 7.1](docs/phase-7.1-report.md) · [Phase 8](docs/phase-8-report.md)

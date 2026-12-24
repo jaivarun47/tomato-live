@@ -1,0 +1,9 @@
+# Use only on the disposable, loopback qualification project.
+services:
+  app:
+    environment:
+      MANAGEMENT_ENDPOINTS_WEB_EXPOSURE_INCLUDE: health,metrics
+      TOMATO_SUPPORT_AI_ENABLED: "false"
+      TOMATO_SUPPORT_AI_API_KEY: ""
+      TOMATO_SUPPORT_AI_BASE_URL: ""
+      TOMATO_SUPPORT_AI_MODEL: ""
