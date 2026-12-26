@@ -2,6 +2,7 @@ package com.tomato.live.dispatch;
 
 import com.tomato.live.dispatch.DispatchTransactions.Plan;
 import com.tomato.live.dispatch.DispatchTransactions.Reservation;
+import com.tomato.live.demo.ExecutionScope;
 import com.tomato.live.rider.RiderLocations;
 import com.tomato.live.rider.RiderLocations.NearbyRider;
 import io.micrometer.core.instrument.MeterRegistry;
@@ -37,12 +38,14 @@ class DispatchWorker {
     private final DispatchSettings settings;
     private final MeterRegistry meters;
     private final boolean enabled;
+    private final boolean demoEnabled;
 
     private long retryQueueAfterNanos = System.nanoTime();
 
     DispatchWorker(DispatchRepository dispatch, DispatchTransactions transactions, RiderLocations locations,
                    StringRedisTemplate redis, DispatchSettings settings, MeterRegistry meters,
-                   @Value("${tomato.dispatch.worker-enabled:true}") boolean enabled) {
+                   @Value("${tomato.dispatch.worker-enabled:true}") boolean enabled,
+                   @Value("${tomato.demo.enabled:false}") boolean demoEnabled) {
         this.dispatch = dispatch;
         this.transactions = transactions;
         this.locations = locations;
@@ -50,6 +53,7 @@ class DispatchWorker {
         this.settings = settings;
         this.meters = meters;
         this.enabled = enabled;
+        this.demoEnabled = demoEnabled;
     }
 
     @Scheduled(fixedDelayString = "${tomato.dispatch.poll-millis}")
@@ -57,6 +61,12 @@ class DispatchWorker {
         if (enabled && System.nanoTime() - retryQueueAfterNanos >= 0) {
             try {
                 cycle();
+                if (demoEnabled) {
+                    var grouped = dispatch.dueDemo(settings.batchSize()).stream()
+                            .collect(Collectors.groupingBy(DispatchRepository.ScopedDueJob::scope,
+                                    Collectors.mapping(DispatchRepository.ScopedDueJob::job, Collectors.toList())));
+                    grouped.forEach(this::publish);
+                }
             } catch (RuntimeException ex) {
                 retryQueueAfterNanos = System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(settings.retryMillis());
                 count("failures");
@@ -66,14 +76,21 @@ class DispatchWorker {
     }
 
     void cycle() {
-        List<DispatchRepository.DueJob> due = dispatch.due(settings.batchSize());
+        publish(ExecutionScope.LEGACY, dispatch.due(settings.batchSize()));
+    }
+
+    private void publish(ExecutionScope scope, List<DispatchRepository.DueJob> due) {
         if (due.isEmpty()) {
             return;
         }
         // A popped or lost signal remains recoverable while the SQL job is due.
-        redis.opsForZSet().add(QUEUE_KEY, due.stream().map(job -> new DefaultTypedTuple<>(job.orderId().toString(),
+        String queue = scope.legacy() ? QUEUE_KEY : scope.redisPrefix() + "ready";
+        redis.opsForZSet().add(queue, due.stream().map(job -> new DefaultTypedTuple<>(job.orderId().toString(),
                 (double) job.dueAt().toInstant().toEpochMilli())).collect(Collectors.toSet()));
-        var signals = redis.opsForZSet().popMin(QUEUE_KEY, settings.batchSize());
+        if (!scope.legacy()) {
+            redis.expire(queue, java.time.Duration.ofMinutes(5));
+        }
+        var signals = redis.opsForZSet().popMin(queue, scope.legacy() ? settings.batchSize() : due.size());
         if (signals == null || signals.isEmpty()) {
             return;
         }
@@ -82,16 +99,20 @@ class DispatchWorker {
             var tasks = signals.stream()
                     .map(TypedTuple::getValue)
                     .map(UUID::fromString)
-                    .map(orderId -> CompletableFuture.runAsync(() -> process(orderId), workers))
+                    .map(orderId -> CompletableFuture.runAsync(() -> process(scope, orderId), workers))
                     .toArray(CompletableFuture<?>[]::new);
             CompletableFuture.allOf(tasks).join();
         }
     }
 
     void process(UUID orderId) {
+        process(ExecutionScope.LEGACY, orderId);
+    }
+
+    private void process(ExecutionScope scope, UUID orderId) {
         Plan plan = null;
         try {
-            plan = transactions.prepare(orderId).orElse(null);
+            plan = transactions.prepare(scope, orderId).orElse(null);
             if (plan == null) {
                 return;
             }
@@ -119,16 +140,16 @@ class DispatchWorker {
         if (Math.abs(plan.lat()) > MAX_GEO_LATITUDE) {
             return false;
         }
-        List<UUID> candidates = locations.nearby(plan.lat(), plan.lng(), settings.radiusMeters()).stream()
+        List<UUID> candidates = locations.nearby(plan.scope(), plan.lat(), plan.lng(), settings.radiusMeters()).stream()
                 .map(NearbyRider::riderId).filter(id -> !plan.excluded().contains(id)).toList();
-        var withCapacity = dispatch.withAvailableCapacity(candidates);
+        var withCapacity = dispatch.withAvailableCapacity(plan.scope(), candidates);
         for (UUID rider : candidates) {
             if (!withCapacity.contains(rider)) {
                 continue;
             }
 
             // Network calls finish before reserve starts its SQL transaction.
-            var currentLocation = locations.latest(rider);
+            var currentLocation = locations.latest(plan.scope(), rider);
             if (currentLocation.isEmpty() || !withinRadius(plan, currentLocation.get())) {
                 continue;
             }

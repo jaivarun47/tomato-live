@@ -65,6 +65,11 @@ class WebhookSignatureVerifier {
         }
     }
 
+    String sign(byte[] body, Instant now) {
+        String timestamp = Long.toString(now.getEpochSecond());
+        return "t=" + timestamp + ",v1=" + HexFormat.of().formatHex(signatureFor(timestamp, body));
+    }
+
     private byte[] signatureFor(String timestamp, byte[] body) {
         try {
             Mac mac = Mac.getInstance(ALGORITHM);

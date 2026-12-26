@@ -59,6 +59,15 @@ springdoc:
     path: /docs
 
 tomato:
+  demo:
+    enabled: ${TOMATO_DEMO_ENABLED:false}
+    admission-enabled: ${TOMATO_DEMO_ADMISSION_ENABLED:false}
+    admission-code: ${TOMATO_DEMO_ADMISSION_CODE:}
+    jwt-secret-base64: ${TOMATO_DEMO_JWT_SECRET_BASE64:}
+    payment-secret: ${TOMATO_DEMO_PAYMENT_SECRET:}
+    session-seconds: ${TOMATO_DEMO_SESSION_SECONDS:3600}
+    max-active-sessions: ${TOMATO_DEMO_MAX_ACTIVE_SESSIONS:12}
+    max-retained-sessions: ${TOMATO_DEMO_MAX_RETAINED_SESSIONS:128}
   eval:
     enabled: false
   auth:

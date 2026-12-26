@@ -1,8 +1,8 @@
 package com.tomato.live.rider;
 
-import com.tomato.live.actor.ActorRepository;
 import com.tomato.live.actor.ActorRole;
 import com.tomato.live.auth.AuthenticatedActor;
+import com.tomato.live.demo.DemoScopes;
 import com.tomato.live.web.ApiError;
 import com.tomato.live.web.ApiException;
 import io.swagger.v3.oas.annotations.Operation;
@@ -27,15 +27,15 @@ import org.springframework.web.bind.annotation.RestController;
 @SecurityRequirement(name = "bearerAuth")
 class RiderLocationController {
 
-    private final ActorRepository actors;
+    private final DemoScopes scopes;
     private final RiderLocations locations;
 
-    RiderLocationController(ActorRepository actors, RiderLocations locations) {
-        this.actors = actors;
+    RiderLocationController(DemoScopes scopes, RiderLocations locations) {
+        this.scopes = scopes;
         this.locations = locations;
     }
 
-    @PostMapping(path = "/api/riders/{id}/location", consumes = "application/json")
+    @PostMapping(path = {"/api/riders/{id}/location", "/api/demo/riders/{id}/location"}, consumes = "application/json")
     @ResponseStatus(HttpStatus.NO_CONTENT)
     @PreAuthorize("hasRole('RIDER')")
     @Operation(summary = "Update the authenticated rider's location and heartbeat")
@@ -52,12 +52,13 @@ class RiderLocationController {
             content = @Content(schema = @Schema(implementation = ApiError.class)))
     public void update(@AuthenticationPrincipal Jwt principal, @PathVariable UUID id,
                        @Valid @RequestBody UpdateRiderLocationRequest request) {
-        if (!AuthenticatedActor.from(principal).id().equals(id)) {
+        AuthenticatedActor actor = AuthenticatedActor.from(principal);
+        if (!actor.id().equals(id)) {
             throw new AccessDeniedException("Riders may update only their own location.");
         }
-        if (!actors.existsByIdAndRole(id, ActorRole.RIDER)) {
+        if (!scopes.hasActor(actor.scope(), id, ActorRole.RIDER)) {
             throw new ApiException(HttpStatus.NOT_FOUND, "RIDER_NOT_FOUND", "The rider was not found.");
         }
-        locations.update(id, request.lat().doubleValue(), request.lng().doubleValue());
+        locations.update(actor.scope(), id, request.lat().doubleValue(), request.lng().doubleValue());
     }
 }

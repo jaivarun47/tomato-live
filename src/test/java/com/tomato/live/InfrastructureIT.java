@@ -140,6 +140,15 @@ class InfrastructureIT {
     }
 
     @Test
+    void demoAdmissionAndMigrationAreDisabledByDefault() throws Exception {
+        HttpRequest request = HttpRequest.newBuilder(URI.create("http://127.0.0.1:" + port + "/api/demo/sessions"))
+                .timeout(Duration.ofSeconds(10)).POST(HttpRequest.BodyPublishers.noBody()).build();
+        var response = http.send(request, HttpResponse.BodyHandlers.ofString());
+        assertThat(response.statusCode()).isEqualTo(401);
+        assertThat(jdbc.queryForObject("SELECT to_regnamespace('tomato_demo') IS NULL", Boolean.class)).isTrue();
+    }
+
+    @Test
     void unconfiguredWebhookFailsClosed() throws Exception {
         HttpRequest request = HttpRequest.newBuilder(URI.create("http://127.0.0.1:" + port + "/api/payments/webhook"))
                 .timeout(Duration.ofSeconds(10))

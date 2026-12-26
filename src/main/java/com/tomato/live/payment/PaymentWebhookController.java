@@ -1,5 +1,6 @@
 package com.tomato.live.payment;
 
+import com.tomato.live.demo.ExecutionScope;
 import com.tomato.live.web.ApiError;
 import com.tomato.live.web.ApiException;
 import io.swagger.v3.oas.annotations.Operation;
@@ -9,15 +10,12 @@ import io.swagger.v3.oas.annotations.media.Content;
 import io.swagger.v3.oas.annotations.media.Schema;
 import io.swagger.v3.oas.annotations.responses.ApiResponse;
 import jakarta.servlet.http.HttpServletRequest;
-import jakarta.validation.Validator;
 import java.io.IOException;
 import java.time.Instant;
 import java.util.Collections;
 import org.springframework.http.HttpStatus;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RestController;
-import tools.jackson.core.JacksonException;
-import tools.jackson.databind.ObjectMapper;
 
 @RestController
 class PaymentWebhookController {
@@ -26,16 +24,11 @@ class PaymentWebhookController {
     private static final String SIGNATURE_HEADER = "X-Signature";
 
     private final WebhookSignatureVerifier signatures;
-    private final ObjectMapper json;
-    private final Validator validator;
-    private final PaymentService payments;
+    private final SignedPaymentIngress ingress;
 
-    PaymentWebhookController(WebhookSignatureVerifier signatures, ObjectMapper json,
-                             Validator validator, PaymentService payments) {
+    PaymentWebhookController(WebhookSignatureVerifier signatures, SignedPaymentIngress ingress) {
         this.signatures = signatures;
-        this.json = json;
-        this.validator = validator;
-        this.payments = payments;
+        this.ingress = ingress;
     }
 
     @PostMapping(path = "/api/payments/webhook", consumes = "application/json", produces = "application/json")
@@ -65,32 +58,9 @@ class PaymentWebhookController {
                     "The payment event exceeds the maximum body size.");
         }
 
-        signatures.verify(Collections.list(request.getHeaders(SIGNATURE_HEADER)), raw, Instant.now());
-        PaymentWebhookEvent event = readEvent(raw);
-        if (!event.type().equals("payment.succeeded")) {
-            throw new ApiException(HttpStatus.BAD_REQUEST, "UNSUPPORTED_PAYMENT_EVENT", "The payment event type is unsupported.");
-        }
-
-        payments.verifyPayment(event);
+        ingress.receive(ExecutionScope.LEGACY, signatures, Collections.list(request.getHeaders(SIGNATURE_HEADER)),
+                raw, Instant.now());
         return new Acknowledgement("verified");
-    }
-
-    private PaymentWebhookEvent readEvent(byte[] raw) {
-        PaymentWebhookEvent event;
-        try {
-            event = json.readValue(raw, PaymentWebhookEvent.class);
-        } catch (JacksonException ex) {
-            throw invalidEvent();
-        }
-        if (event == null || !validator.validate(event).isEmpty()) {
-            throw invalidEvent();
-        }
-        return event;
-    }
-
-    private static ApiException invalidEvent() {
-        return new ApiException(HttpStatus.BAD_REQUEST, "INVALID_PAYMENT_EVENT",
-                "The payment event body is invalid.");
     }
 
     record Acknowledgement(String status) {

@@ -33,4 +33,9 @@ redis.call('GEOADD', KEYS[1], ARGV[4], ARGV[5], rider)
 local position = redis.call('GEOPOS', KEYS[1], rider)[1]
 redis.call('SET', KEYS[3], now .. '|' .. position[2] .. '|' .. position[1], 'PX', ARGV[6])
 redis.call('ZADD', KEYS[2], now, rider)
+-- Only demo pools expire as a whole after their last write. Keep legacy key behaviour.
+if ARGV[7] and ARGV[7] ~= '' then
+    redis.call('PEXPIRE', KEYS[1], ARGV[7])
+    redis.call('PEXPIRE', KEYS[2], ARGV[7])
+end
 return 1

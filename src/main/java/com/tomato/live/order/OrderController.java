@@ -30,7 +30,7 @@ import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RestController;
 
 @RestController
-@RequestMapping(path = "/api/orders", produces = "application/json")
+@RequestMapping(path = {"/api/orders", "/api/demo/orders"}, produces = "application/json")
 @SecurityRequirement(name = "bearerAuth")
 @ApiResponse(responseCode = "401", description = "Missing or invalid bearer token",
         content = @Content(schema = @Schema(implementation = ApiError.class)))
@@ -68,8 +68,9 @@ class OrderController {
             throw new ApiException(HttpStatus.BAD_REQUEST, "INVALID_IDEMPOTENCY_KEY",
                     "Supply one Idempotency-Key of 1 to 128 letters, digits, or characters from ._~-.");
         }
-        OrderService.Creation result = orders.create(AuthenticatedActor.from(principal), keys.getFirst(), request);
-        URI location = URI.create("/api/orders/" + result.order().id());
+        AuthenticatedActor caller = AuthenticatedActor.from(principal);
+        OrderService.Creation result = orders.create(caller, keys.getFirst(), request);
+        URI location = URI.create((caller.scope().legacy() ? "/api/orders/" : "/api/demo/orders/") + result.order().id());
         HttpStatus status = result.created() ? HttpStatus.CREATED : HttpStatus.OK;
         return ResponseEntity.status(status).location(location).body(result.order());
     }

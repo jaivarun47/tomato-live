@@ -49,6 +49,22 @@ class CustomerOrder {
     protected CustomerOrder() {
     }
 
+    static CustomerOrder restored(UUID id, UUID customerId, UUID restaurantId, BigDecimal total,
+                                  BigDecimal deliveryLat, BigDecimal deliveryLng, OrderStatus status,
+                                  Instant createdAt, Instant updatedAt) {
+        CustomerOrder order = new CustomerOrder();
+        order.id = id;
+        order.customerId = customerId;
+        order.restaurantId = restaurantId;
+        order.total = total;
+        order.deliveryLat = deliveryLat;
+        order.deliveryLng = deliveryLng;
+        order.status = status;
+        order.createdAt = createdAt;
+        order.updatedAt = updatedAt;
+        return order;
+    }
+
     void changeStatus(OrderStatus next) {
         status = next;
         Instant now = Instant.now().truncatedTo(ChronoUnit.MICROS);

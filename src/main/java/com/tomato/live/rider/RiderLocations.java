@@ -1,5 +1,6 @@
 package com.tomato.live.rider;
 
+import com.tomato.live.demo.ExecutionScope;
 import com.tomato.live.web.ApiException;
 import java.time.Instant;
 import java.util.ArrayList;
@@ -57,10 +58,15 @@ public class RiderLocations {
     }
 
     void update(UUID riderId, double latitude, double longitude) {
+        update(ExecutionScope.LEGACY, riderId, latitude, longitude);
+    }
+
+    void update(ExecutionScope scope, UUID riderId, double latitude, double longitude) {
         validateCoordinates(latitude, longitude);
-        long written = execute(WRITE, List.of(GEO_KEY, HEARTBEAT_KEY, LAST_KNOWN_PREFIX + riderId),
+        List<String> primaryKeys = keys(scope);
+        long written = execute(WRITE, List.of(primaryKeys.get(0), primaryKeys.get(1), retained(scope, riderId)),
                 timeoutMillis, INGEST_CLEANUP_LIMIT, riderId.toString(), Double.toString(longitude),
-                Double.toString(latitude), retentionMillis);
+                Double.toString(latitude), retentionMillis, scope.legacy() ? "" : retentionMillis);
         if (written != 1) {
             throw unavailable();
         }
@@ -68,21 +74,29 @@ public class RiderLocations {
 
     /** Returns the latest coordinates only while the rider's heartbeat is fresh. */
     public Optional<Location> latest(UUID riderId) {
-        List<?> result = execute(READ, timeoutMillis, riderId.toString());
+        return latest(ExecutionScope.LEGACY, riderId);
+    }
+
+    public Optional<Location> latest(ExecutionScope scope, UUID riderId) {
+        List<?> result = execute(READ, keys(scope), timeoutMillis, riderId.toString());
         return result.isEmpty() ? Optional.empty() : Optional.of(parseLocation((List<?>) result.getFirst(), 1));
     }
 
     /** Reads retained points and their live presence together. A missing entry was offline and had no retained point. */
     public Map<UUID, TrackingLocation> trackingLocations(Collection<UUID> riderIds) {
+        return trackingLocations(ExecutionScope.LEGACY, riderIds);
+    }
+
+    public Map<UUID, TrackingLocation> trackingLocations(ExecutionScope scope, Collection<UUID> riderIds) {
         if (riderIds.isEmpty()) {
             return Map.of();
         }
         List<String> keys = new ArrayList<>(riderIds.size() + KEYS.size());
-        keys.addAll(KEYS);
+        keys.addAll(keys(scope));
         List<String> arguments = new ArrayList<>(riderIds.size() + 1);
         arguments.add(timeoutMillis);
         for (UUID id : riderIds) {
-            keys.add(LAST_KNOWN_PREFIX + id);
+            keys.add(retained(scope, id));
             arguments.add(id.toString());
         }
         List<?> result = execute(TRACKING_READ, keys, arguments.toArray(String[]::new));
@@ -106,11 +120,15 @@ public class RiderLocations {
 
     /** Returns online riders in ascending distance order. Assignment capacity is checked by dispatch. */
     public List<NearbyRider> nearby(double latitude, double longitude, double radiusMeters) {
+        return nearby(ExecutionScope.LEGACY, latitude, longitude, radiusMeters);
+    }
+
+    public List<NearbyRider> nearby(ExecutionScope scope, double latitude, double longitude, double radiusMeters) {
         validateCoordinates(latitude, longitude);
         if (!Double.isFinite(radiusMeters) || radiusMeters <= 0) {
             throw new IllegalArgumentException("Rider search radius must be a positive finite distance in meters.");
         }
-        List<?> result = execute(NEARBY, timeoutMillis, Double.toString(longitude),
+        List<?> result = execute(NEARBY, keys(scope), timeoutMillis, Double.toString(longitude),
                 Double.toString(latitude), Double.toString(radiusMeters));
         return result.stream().map(entry -> {
             List<?> row = (List<?>) entry;
@@ -120,11 +138,15 @@ public class RiderLocations {
     }
 
     long purgeExpired() {
-        return execute(WRITE, timeoutMillis, MAINTENANCE_CLEANUP_LIMIT);
+        return execute(WRITE, KEYS, timeoutMillis, MAINTENANCE_CLEANUP_LIMIT);
     }
 
-    private <T> T execute(RedisScript<T> script, String... args) {
-        return execute(script, KEYS, args);
+    private static List<String> keys(ExecutionScope scope) {
+        return scope.legacy() ? KEYS : List.of(scope.redisPrefix() + "geo", scope.redisPrefix() + "heartbeat");
+    }
+
+    private static String retained(ExecutionScope scope, UUID riderId) {
+        return (scope.legacy() ? LAST_KNOWN_PREFIX : scope.redisPrefix() + "last:") + riderId;
     }
 
     private <T> T execute(RedisScript<T> script, List<String> keys, String... args) {

@@ -2,6 +2,7 @@ package com.tomato.live.payment;
 
 import com.tomato.live.order.OrderService;
 import com.tomato.live.order.OrderStatus;
+import com.tomato.live.demo.ExecutionScope;
 import com.tomato.live.payment.VerifiedPaymentRepository.VerifiedPayment;
 import com.tomato.live.web.ApiException;
 import java.util.Optional;
@@ -23,16 +24,16 @@ class PaymentService {
     }
 
     @Transactional(isolation = Isolation.READ_COMMITTED)
-    public void verifyPayment(PaymentWebhookEvent event) {
-        Optional<VerifiedPayment> sameEvent = payments.findByEventId(event.id());
+    public void verifyPayment(ExecutionScope scope, PaymentWebhookEvent event) {
+        Optional<VerifiedPayment> sameEvent = payments.findByEventId(scope, event.id());
         if (sameEvent.isPresent()) {
             requireEquivalent(sameEvent.get(), event);
             return;
         }
 
         UUID orderId = event.data().orderId();
-        OrderService.PaymentOrder order = orders.lockForPayment(orderId);
-        Optional<VerifiedPayment> existing = payments.findByOrderId(orderId);
+        OrderService.PaymentOrder order = orders.lockForPayment(scope, orderId);
+        Optional<VerifiedPayment> existing = payments.findByOrderId(scope, orderId);
         if (existing.isPresent()) {
             requireEquivalent(existing.get(), event);
             return;
@@ -44,10 +45,10 @@ class PaymentService {
             throw new ApiException(HttpStatus.CONFLICT, "PAYMENT_AMOUNT_MISMATCH", "The payment amount does not match the order total.");
         }
 
-        if (!payments.insertIfNew(event)) {
+        if (!payments.insertIfNew(scope, event)) {
             // A simultaneous request can claim this event ID against a different locked order.
-            VerifiedPayment winner = payments.findByEventId(event.id())
-                    .or(() -> payments.findByOrderId(orderId)).orElseThrow();
+            VerifiedPayment winner = payments.findByEventId(scope, event.id())
+                    .or(() -> payments.findByOrderId(scope, orderId)).orElseThrow();
             requireEquivalent(winner, event);
         }
     }

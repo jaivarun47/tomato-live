@@ -1,5 +1,6 @@
 package com.tomato.live.dispatch;
 
+import com.tomato.live.demo.ExecutionScope;
 import com.tomato.live.order.OrderStatus;
 import java.time.OffsetDateTime;
 import java.util.HashSet;
@@ -27,26 +28,26 @@ public class DispatchRepository {
     }
 
     @Transactional(propagation = Propagation.MANDATORY)
-    public void registerReady(UUID orderId) {
-        jdbc.sql("""
-                INSERT INTO tomato.dispatch_jobs (order_id) VALUES (:id)
+    public void registerReady(ExecutionScope scope, UUID orderId) {
+        query(scope, """
+                INSERT INTO tomato.dispatch_jobs (order_id/*column*/) VALUES (:id/*value*/)
                 ON CONFLICT (order_id) DO NOTHING
                 """).param("id", orderId).update();
     }
 
-    public UUID assignedRider(UUID orderId) {
-        return jdbc.sql("""
+    public UUID assignedRider(ExecutionScope scope, UUID orderId) {
+        return query(scope, """
                 SELECT rider_id FROM tomato.dispatch_offers
-                WHERE order_id = :id AND status IN ('ACCEPTED', 'COMPLETED')
+                WHERE order_id = :id AND status IN ('ACCEPTED', 'COMPLETED') /*scope*/
                 """).param("id", orderId).query(UUID.class).optional().orElse(null);
     }
 
     @Transactional(propagation = Propagation.MANDATORY)
-    public void complete(UUID orderId, UUID riderId) {
-        lockCapacity(riderId).orElseThrow();
-        int changed = jdbc.sql("""
+    public void complete(ExecutionScope scope, UUID orderId, UUID riderId) {
+        lockCapacity(scope, riderId).orElseThrow();
+        int changed = query(scope, """
                 UPDATE tomato.dispatch_offers SET status = 'COMPLETED', resolved_at = clock_timestamp()
-                WHERE order_id = :orderId AND rider_id = :riderId AND status = 'ACCEPTED'
+                WHERE order_id = :orderId AND rider_id = :riderId AND status = 'ACCEPTED' /*scope*/
                 """).param("orderId", orderId).param("riderId", riderId).update();
         if (changed != 1) {
             throw new IllegalStateException("Delivery requires one active assignment.");
@@ -62,53 +63,53 @@ public class DispatchRepository {
                         row.getObject("due_at", OffsetDateTime.class))).list();
     }
 
-    Optional<DueWork> dueWork(UUID orderId) {
-        return jdbc.sql("""
+    Optional<DueWork> dueWork(ExecutionScope scope, UUID orderId) {
+        return query(scope, """
                 SELECT retry_round, due_at FROM tomato.dispatch_jobs
-                WHERE order_id = :id AND due_at <= clock_timestamp()
+                WHERE order_id = :id AND due_at <= clock_timestamp() /*scope*/
                 """).param("id", orderId).query((row, index) -> new DueWork(row.getLong("retry_round"),
                         row.getObject("due_at", OffsetDateTime.class))).optional();
     }
 
-    void reschedule(UUID orderId, long round, OffsetDateTime due) {
-        jdbc.sql("UPDATE tomato.dispatch_jobs SET due_at = :due, retry_round = :round WHERE order_id = :id")
+    void reschedule(ExecutionScope scope, UUID orderId, long round, OffsetDateTime due) {
+        query(scope, "UPDATE tomato.dispatch_jobs SET due_at = :due, retry_round = :round WHERE order_id = :id /*scope*/")
                 .param("id", orderId).param("due", due).param("round", round).update();
     }
 
-    void finish(UUID orderId) {
-        jdbc.sql("DELETE FROM tomato.dispatch_jobs WHERE order_id = :id").param("id", orderId).update();
+    void finish(ExecutionScope scope, UUID orderId) {
+        query(scope, "DELETE FROM tomato.dispatch_jobs WHERE order_id = :id /*scope*/").param("id", orderId).update();
     }
 
-    Optional<DispatchOrder> lockOrder(UUID id) {
-        return jdbc.sql("""
+    Optional<DispatchOrder> lockOrder(ExecutionScope scope, UUID id) {
+        return query(scope, """
                 SELECT o.status, restaurant.latitude, restaurant.longitude
                 FROM tomato.orders o JOIN tomato.actors restaurant ON restaurant.id = o.restaurant_id
-                WHERE o.id = :id FOR NO KEY UPDATE OF o
+                WHERE o.id = :id /*scope:o*/ FOR NO KEY UPDATE OF o
                 """).param("id", id).query((row, index) -> new DispatchOrder(
                         OrderStatus.valueOf(row.getString("status")), row.getDouble("latitude"),
                         row.getDouble("longitude"))).optional();
     }
 
-    Optional<Integer> lockCapacity(UUID riderId) {
-        return jdbc.sql("""
-                SELECT capacity FROM tomato.actors WHERE id = :id AND role = 'RIDER' FOR NO KEY UPDATE
+    Optional<Integer> lockCapacity(ExecutionScope scope, UUID riderId) {
+        return query(scope, """
+                SELECT capacity FROM tomato.actors WHERE id = :id AND role = 'RIDER' /*scope*/ FOR NO KEY UPDATE
                 """).param("id", riderId).query(Integer.class).optional();
     }
 
-    long occupied(UUID riderId, OffsetDateTime now) {
-        return jdbc.sql("""
+    long occupied(ExecutionScope scope, UUID riderId, OffsetDateTime now) {
+        return query(scope, """
                 SELECT count(*) FROM tomato.dispatch_offers
                 WHERE rider_id = :rider AND status IN ('PENDING', 'ACCEPTED')
-                  AND (status = 'ACCEPTED' OR expires_at > :now)
+                  AND (status = 'ACCEPTED' OR expires_at > :now) /*scope*/
                 """).param("rider", riderId).param("now", now).query(Long.class).single();
     }
 
-    Set<UUID> withAvailableCapacity(List<UUID> riders) {
+    Set<UUID> withAvailableCapacity(ExecutionScope scope, List<UUID> riders) {
         if (riders.isEmpty()) {
             return Set.of();
         }
-        return new HashSet<>(jdbc.sql("""
-                SELECT a.id FROM tomato.actors a WHERE a.id IN (:riders) AND a.role = 'RIDER'
+        return new HashSet<>(query(scope, """
+                SELECT a.id FROM tomato.actors a WHERE a.id IN (:riders) AND a.role = 'RIDER' /*scope:a*/
                   AND a.capacity > (
                       SELECT count(*) FROM tomato.dispatch_offers f
                       WHERE f.rider_id = a.id AND f.status IN ('PENDING', 'ACCEPTED')
@@ -117,50 +118,83 @@ public class DispatchRepository {
                 """).param("riders", riders).query(UUID.class).list());
     }
 
-    Optional<Offer> offer(UUID id) {
-        return jdbc.sql("""
-                SELECT id, order_id, rider_id, status, expires_at FROM tomato.dispatch_offers WHERE id = :id
+    Optional<Offer> offer(ExecutionScope scope, UUID id) {
+        return query(scope, """
+                SELECT id, order_id, rider_id, status, expires_at FROM tomato.dispatch_offers WHERE id = :id /*scope*/
                 """).param("id", id).query(OFFER).optional();
     }
 
-    List<Offer> actionable(UUID riderId) {
-        return jdbc.sql("""
+    List<Offer> actionable(ExecutionScope scope, UUID riderId) {
+        return query(scope, """
                 SELECT f.id, f.order_id, f.rider_id, f.status, f.expires_at
                 FROM tomato.dispatch_offers f JOIN tomato.orders o ON o.id = f.order_id
                 WHERE f.rider_id = :rider AND f.status = 'PENDING' AND o.status = 'READY'
-                  AND f.expires_at > statement_timestamp()
+                  AND f.expires_at > statement_timestamp() /*scope:f*/
                 ORDER BY f.expires_at, f.id
                 """).param("rider", riderId).query(OFFER).list();
     }
 
-    Set<UUID> offeredThisRound(UUID orderId, long round) {
-        return new HashSet<>(jdbc.sql("""
-                SELECT rider_id FROM tomato.dispatch_offers WHERE order_id = :id AND retry_round = :round
+    Set<UUID> offeredThisRound(ExecutionScope scope, UUID orderId, long round) {
+        return new HashSet<>(query(scope, """
+                SELECT rider_id FROM tomato.dispatch_offers WHERE order_id = :id AND retry_round = :round /*scope*/
                 """).param("id", orderId).param("round", round).query(UUID.class).list());
     }
 
-    int expire(UUID orderId, OffsetDateTime now) {
-        return jdbc.sql("""
+    int expire(ExecutionScope scope, UUID orderId, OffsetDateTime now) {
+        return query(scope, """
                 UPDATE tomato.dispatch_offers SET status = 'EXPIRED', resolved_at = :now
-                WHERE order_id = :id AND status = 'PENDING' AND expires_at <= :now
+                WHERE order_id = :id AND status = 'PENDING' AND expires_at <= :now /*scope*/
                 """).param("id", orderId).param("now", now).update();
     }
 
-    void offer(UUID orderId, UUID riderId, long round, OffsetDateTime now, OffsetDateTime expires) {
-        jdbc.sql("""
-                INSERT INTO tomato.dispatch_offers (id, order_id, rider_id, retry_round, status, created_at, expires_at)
-                VALUES (:id, :order, :rider, :round, 'PENDING', :now, :expires)
+    void offer(ExecutionScope scope, UUID orderId, UUID riderId, long round, OffsetDateTime now, OffsetDateTime expires) {
+        query(scope, """
+                INSERT INTO tomato.dispatch_offers (id, order_id, rider_id, retry_round, status, created_at, expires_at/*column*/)
+                VALUES (:id, :order, :rider, :round, 'PENDING', :now, :expires/*value*/)
                 """).param("id", UUID.randomUUID()).param("order", orderId).param("rider", riderId)
                 .param("round", round).param("now", now).param("expires", expires).update();
     }
 
-    void accept(UUID offerId, OffsetDateTime now) {
-        jdbc.sql("UPDATE tomato.dispatch_offers SET status = 'ACCEPTED', accepted_at = :now WHERE id = :id")
+    void accept(ExecutionScope scope, UUID offerId, OffsetDateTime now) {
+        query(scope, "UPDATE tomato.dispatch_offers SET status = 'ACCEPTED', accepted_at = :now WHERE id = :id /*scope*/")
                 .param("id", offerId).param("now", now).update();
     }
 
     OffsetDateTime now() {
         return jdbc.sql("SELECT clock_timestamp()").query(OffsetDateTime.class).single();
+    }
+
+    List<ScopedDueJob> dueDemo(int limit) {
+        return jdbc.sql("""
+                SELECT j.scope_id, j.order_id, j.due_at FROM tomato_demo.dispatch_jobs j
+                JOIN tomato_demo.execution_scopes e ON e.id = j.scope_id
+                JOIN tomato_demo.demo_sessions s ON s.id = e.session_id
+                WHERE j.due_at <= statement_timestamp() AND s.expires_at > clock_timestamp()
+                ORDER BY j.due_at, j.order_id LIMIT :limit
+                """).param("limit", limit).query((row, index) -> new ScopedDueJob(
+                ExecutionScope.demo(row.getObject("scope_id", UUID.class)),
+                new DueJob(row.getObject("order_id", UUID.class), row.getObject("due_at", OffsetDateTime.class)))).list();
+    }
+
+    // These query templates and table identifiers are fixed. Only bound values come from the caller.
+    private JdbcClient.StatementSpec query(ExecutionScope scope, String sql) {
+        if (scope.legacy()) {
+            return jdbc.sql(sql);
+        }
+        String scoped = sql.replace("tomato.", "tomato_demo.")
+                .replace("/*scope*/", "AND scope_id = :scope")
+                .replace("/*scope:o*/", "AND o.scope_id = :scope")
+                .replace("/*scope:a*/", "AND a.scope_id = :scope")
+                .replace("/*scope:f*/", "AND f.scope_id = :scope")
+                .replace("/*column*/", ", scope_id")
+                .replace("/*value*/", ", :scope");
+        if (!scoped.contains(":scope")) {
+            throw new IllegalArgumentException("Demo dispatch queries require a scope.");
+        }
+        return jdbc.sql(scoped).param("scope", scope.id());
+    }
+
+    record ScopedDueJob(ExecutionScope scope, DueJob job) {
     }
 
     record DueJob(UUID orderId, OffsetDateTime dueAt) {

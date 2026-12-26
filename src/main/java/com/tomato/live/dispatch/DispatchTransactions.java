@@ -3,6 +3,8 @@ package com.tomato.live.dispatch;
 import com.tomato.live.dispatch.DispatchRepository.Offer;
 import com.tomato.live.dispatch.DispatchRepository.OfferStatus;
 import com.tomato.live.dispatch.DispatchRepository.DueWork;
+import com.tomato.live.demo.DemoScopes;
+import com.tomato.live.demo.ExecutionScope;
 import com.tomato.live.order.OrderStatus;
 import com.tomato.live.web.ApiException;
 import java.time.OffsetDateTime;
@@ -20,68 +22,82 @@ class DispatchTransactions {
 
     private final DispatchRepository dispatch;
     private final DispatchSettings settings;
+    private final DemoScopes scopes;
 
-    DispatchTransactions(DispatchRepository dispatch, DispatchSettings settings) {
+    DispatchTransactions(DispatchRepository dispatch, DispatchSettings settings, DemoScopes scopes) {
         this.dispatch = dispatch;
         this.settings = settings;
+        this.scopes = scopes;
     }
 
     @Transactional(isolation = Isolation.READ_COMMITTED)
-    public Optional<Plan> prepare(UUID orderId) {
-        var order = dispatch.lockOrder(orderId);
-        var work = dispatch.dueWork(orderId);
+    public Optional<Plan> prepare(ExecutionScope scope, UUID orderId) {
+        if (!scopes.active(scope)) {
+            return Optional.empty();
+        }
+        var order = dispatch.lockOrder(scope, orderId);
+        var work = dispatch.dueWork(scope, orderId);
         if (order.isEmpty() || work.isEmpty()) {
             return Optional.empty();
         }
-        if (order.get().status() != OrderStatus.READY || dispatch.assignedRider(orderId) != null) {
-            dispatch.finish(orderId);
+        if (order.get().status() != OrderStatus.READY || dispatch.assignedRider(scope, orderId) != null) {
+            dispatch.finish(scope, orderId);
             return Optional.empty();
         }
-        int expired = dispatch.expire(orderId, dispatch.now());
-        return Optional.of(new Plan(orderId, work.get(), order.get().lat(), order.get().lng(),
-                dispatch.offeredThisRound(orderId, work.get().round()), expired));
+        int expired = dispatch.expire(scope, orderId, dispatch.now());
+        return Optional.of(new Plan(scope, orderId, work.get(), order.get().lat(), order.get().lng(),
+                dispatch.offeredThisRound(scope, orderId, work.get().round()), expired));
     }
 
     @Transactional(isolation = Isolation.READ_COMMITTED)
     public Reservation reserve(Plan plan, UUID rider, OffsetDateTime heartbeatDeadline) {
+        ExecutionScope scope = plan.scope();
         if (!stillDue(plan)) {
             return Reservation.STALE;
         }
-        Optional<Integer> capacity = dispatch.lockCapacity(rider);
+        Optional<Integer> capacity = dispatch.lockCapacity(scope, rider);
+        if (!scopes.active(scope)) {
+            return Reservation.STALE;
+        }
         OffsetDateTime now = dispatch.now();
-        if (capacity.isEmpty() || !now.isBefore(heartbeatDeadline) || dispatch.occupied(rider, now) >= capacity.get()) {
+        if (capacity.isEmpty() || !now.isBefore(heartbeatDeadline) || dispatch.occupied(scope, rider, now) >= capacity.get()) {
             return Reservation.UNAVAILABLE;
         }
         OffsetDateTime expires = now.plusSeconds(settings.offerSeconds());
-        dispatch.offer(plan.orderId(), rider, plan.round(), now, expires);
-        dispatch.reschedule(plan.orderId(), plan.round(), expires);
+        dispatch.offer(scope, plan.orderId(), rider, plan.round(), now, expires);
+        dispatch.reschedule(scope, plan.orderId(), plan.round(), expires);
         return Reservation.CREATED;
     }
 
     @Transactional(isolation = Isolation.READ_COMMITTED)
     public boolean retry(Plan plan, boolean resetRound) {
+        ExecutionScope scope = plan.scope();
         if (!stillDue(plan)) {
             return false;
         }
         long nextRound = resetRound ? plan.round() + 1 : plan.round();
-        dispatch.reschedule(plan.orderId(), nextRound, dispatch.now().plusNanos(settings.retryMillis() * 1_000_000L));
+        dispatch.reschedule(scope, plan.orderId(), nextRound, dispatch.now().plusNanos(settings.retryMillis() * 1_000_000L));
         return true;
     }
 
     private boolean stillDue(Plan plan) {
-        return dispatch.lockOrder(plan.orderId()).filter(order -> order.status() == OrderStatus.READY).isPresent()
-                && dispatch.dueWork(plan.orderId()).filter(plan.work()::equals).isPresent();
+        ExecutionScope scope = plan.scope();
+        return scopes.active(scope) && dispatch.lockOrder(scope, plan.orderId()).filter(order -> order.status() == OrderStatus.READY).isPresent()
+                && dispatch.dueWork(scope, plan.orderId()).filter(plan.work()::equals).isPresent();
     }
 
     @Transactional(isolation = Isolation.READ_COMMITTED)
-    public Acceptance accept(UUID riderId, UUID offerId) {
-        Offer original = dispatch.offer(offerId).orElseThrow(DispatchTransactions::offerNotFound);
+    public Acceptance accept(ExecutionScope scope, UUID riderId, UUID offerId) {
+        if (!scopes.active(scope)) {
+            throw offerNotFound();
+        }
+        Offer original = dispatch.offer(scope, offerId).orElseThrow(DispatchTransactions::offerNotFound);
         if (!original.riderId().equals(riderId)) {
             throw new AccessDeniedException("This offer belongs to another rider.");
         }
         // Every dispatch mutation locks the order first, then at most one rider.
-        var order = dispatch.lockOrder(original.orderId()).orElseThrow(DispatchTransactions::offerNotFound);
-        Offer offer = dispatch.offer(offerId).orElseThrow(DispatchTransactions::offerNotFound);
+        var order = dispatch.lockOrder(scope, original.orderId()).orElseThrow(DispatchTransactions::offerNotFound);
+        Offer offer = dispatch.offer(scope, offerId).orElseThrow(DispatchTransactions::offerNotFound);
         if (offer.status() == OfferStatus.ACCEPTED || offer.status() == OfferStatus.COMPLETED) {
             return new Acceptance(offer, false);
         }
@@ -91,18 +107,19 @@ class DispatchTransactions {
         if (order.status() != OrderStatus.READY) {
             throw conflict("OFFER_NOT_ACTIONABLE", "The order is no longer available for this offer.");
         }
-        int capacity = dispatch.lockCapacity(riderId).orElseThrow(
+        int capacity = dispatch.lockCapacity(scope, riderId).orElseThrow(
                 () -> conflict("OFFER_NOT_ACTIONABLE", "The rider is no longer eligible."));
+        scopes.requireActive(scope);
         OffsetDateTime now = dispatch.now();
         if (!now.isBefore(offer.expiresAt())) {
             throw expired();
         }
-        if (dispatch.occupied(riderId, now) > capacity) {
+        if (dispatch.occupied(scope, riderId, now) > capacity) {
             throw conflict("RIDER_CAPACITY_EXHAUSTED", "The rider does not have capacity for this offer.");
         }
 
-        dispatch.accept(offerId, now);
-        dispatch.finish(offer.orderId());
+        dispatch.accept(scope, offerId, now);
+        dispatch.finish(scope, offer.orderId());
         return new Acceptance(offer, true);
     }
 
@@ -118,7 +135,7 @@ class DispatchTransactions {
         return new ApiException(HttpStatus.CONFLICT, code, message);
     }
 
-    record Plan(UUID orderId, DueWork work, double lat, double lng, Set<UUID> excluded, int expired) {
+    record Plan(ExecutionScope scope, UUID orderId, DueWork work, double lat, double lng, Set<UUID> excluded, int expired) {
         long round() {
             return work.round();
         }
