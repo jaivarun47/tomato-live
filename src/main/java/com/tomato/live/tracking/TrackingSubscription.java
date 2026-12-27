@@ -1,5 +1,6 @@
 package com.tomato.live.tracking;
 
+import com.tomato.live.demo.ExecutionScope;
 import jakarta.servlet.AsyncContext;
 import jakarta.servlet.AsyncEvent;
 import jakarta.servlet.AsyncListener;
@@ -18,6 +19,7 @@ final class TrackingSubscription implements WriteListener, AsyncListener {
     private final AsyncContext context;
     private final ServletOutputStream output;
     private final Instant deadline;
+    private final ExecutionScope scope;
     private final UUID orderId;
     private final Consumer<TrackingSubscription> remove;
     private TrackingSnapshot observed;
@@ -31,11 +33,12 @@ final class TrackingSubscription implements WriteListener, AsyncListener {
     private boolean closed;
     private long lastWrite = System.nanoTime();
 
-    TrackingSubscription(AsyncContext context, ServletOutputStream output, Instant deadline, TrackingSnapshot snapshot,
+    TrackingSubscription(AsyncContext context, ServletOutputStream output, Instant deadline, ExecutionScope scope, TrackingSnapshot snapshot,
                          byte[] initial, Consumer<TrackingSubscription> remove) {
         this.context = context;
         this.output = output;
         this.deadline = deadline;
+        this.scope = scope;
         this.remove = remove;
         orderId = snapshot.orderId();
         observed = snapshot;
@@ -46,6 +49,10 @@ final class TrackingSubscription implements WriteListener, AsyncListener {
     void start() {
         context.addListener(this);
         output.setWriteListener(this);
+    }
+
+    ExecutionScope scope() {
+        return scope;
     }
 
     UUID orderId() {

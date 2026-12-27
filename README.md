@@ -51,6 +51,11 @@ To run the JAR outside Compose, configure reachable PostgreSQL and Redis instanc
 | `SPRING_DATA_REDIS_USERNAME`, `SPRING_DATA_REDIS_PASSWORD` | Redis ACL credentials when required |
 | `SPRING_DATA_REDIS_SSL_ENABLED` | Set to `true` for Redis endpoints that require TLS |
 | `TOMATO_EVAL_ENABLED` | Defaults to `false`. Set to `true` to enable `POST /api/eval/actors`. |
+| `TOMATO_DEMO_ENABLED` | Defaults to `false`. Enables scoped routes and the independent `tomato_demo` migrations. |
+| `TOMATO_DEMO_ADMISSION_ENABLED` | Defaults to `false`. Enables invitation-based admission when scoped routes are enabled. |
+| `TOMATO_DEMO_ADMISSION_CODE` | Private evaluator invitation of 32–256 characters. |
+| `TOMATO_DEMO_JWT_SECRET_BASE64`, `TOMATO_DEMO_PAYMENT_SECRET` | Separate server-side demo JWT key and simulated-payment signing secret. Supply them through private runtime configuration. |
+| `TOMATO_DEMO_SESSION_SECONDS`, `TOMATO_DEMO_MAX_ACTIVE_SESSIONS`, `TOMATO_DEMO_MAX_RETAINED_SESSIONS` | Session lifetime and admission limits. Defaults are 3,600 seconds, 12 active sessions and 128 retained sessions. |
 | `TOMATO_AUTH_JWT_SECRET_BASE64` | Base64-encoded signing key of at least 32 random bytes. Required for issuing and accepting JWTs. |
 | `TOMATO_PAYMENT_WEBHOOK_SECRET` | Exact provider signing key. A blank key disables webhook processing. |
 | `TOMATO_PAYMENT_WEBHOOK_TOLERANCE_SECONDS` | Allowed past and future signature age, defaults to 300 seconds. |
@@ -150,7 +155,7 @@ powershell.exe -NoProfile -File tools/load/run-phase9.ps1 -Profile smoke
 
 ## Run the integrated demo
 
-The React frontend uses the existing API for customer, restaurant, rider and admin workspaces. The Windows demo starts a disposable loopback Compose project with evaluator provisioning enabled and external AI disabled. Test payment uses the signed webhook from a private PowerShell shell.
+The browser opens in **Scoped demo** mode. An invitation opens an isolated, restricted Admin session. The evaluator can provision actors, simulate a payment, dispatch a rider, complete delivery and inspect live tracking and order support from the four workspaces. Simulated payments are test transactions. The Windows launcher starts a disposable loopback Compose project with external AI disabled.
 
 ~~~powershell
 Push-Location frontend
@@ -159,6 +164,6 @@ Pop-Location
 powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\frontend\scripts\demo-stack.ps1
 ~~~
 
-Open the loopback frontend URL printed by the script. See the [Phase 10 guide](docs/phase-10-guide.md) for the delivery walkthrough, automated qualification and same-origin build instructions. The [Phase 10 report](docs/phase-10-report.md) records the implementation and test evidence.
+Open the loopback frontend URL printed by the launcher. The [demo guide](docs/phase-10-guide.md) covers private invitation handoff, the browser walkthrough, legacy operation and same-origin hosting. The [Phase 10.2B report](docs/phase-10.2b-report.md) records qualification and rollback evidence.
 
 See the implementation and verification reports. [Phase 1](docs/phase-1-report.md) · [Phase 2](docs/phase-2-report.md) · [Phase 3](docs/phase-3-report.md) · [Phase 4](docs/phase-4-report.md) · [Phase 5](docs/phase-5-report.md) · [Phase 6](docs/phase-6-report.md) · [Phase 7](docs/phase-7-report.md) · [Phase 7.1](docs/phase-7.1-report.md) · [Phase 8](docs/phase-8-report.md) · [Phase 9](docs/phase-9-report.md)

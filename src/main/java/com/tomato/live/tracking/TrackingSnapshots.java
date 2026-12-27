@@ -1,5 +1,6 @@
 package com.tomato.live.tracking;
 
+import com.tomato.live.demo.ExecutionScope;
 import com.tomato.live.order.OrderStatus;
 import com.tomato.live.tracking.TrackingProjection.Order;
 import com.tomato.live.tracking.TrackingSnapshot.Position;
@@ -34,21 +35,24 @@ class TrackingSnapshots {
         this.projection = projection;
     }
 
-    TrackingSnapshot initial(UUID orderId, UUID customerId) {
-        OwnedOrder row = load(List.of(orderId)).stream().findFirst().orElseThrow(() ->
+    TrackingSnapshot initial(ExecutionScope scope, UUID orderId, UUID customerId) {
+        OwnedOrder row = load(scope, List.of(orderId)).stream().findFirst().orElseThrow(() ->
                 new ApiException(HttpStatus.NOT_FOUND, "NOT_FOUND", "The requested resource was not found."));
         if (!row.customerId().equals(customerId)) {
             throw new ApiException(HttpStatus.FORBIDDEN, "FORBIDDEN", "You do not have permission to perform this action.");
         }
-        return projection.read(row.order());
+        return projection.read(scope, row.order());
     }
 
-    Map<UUID, TrackingSnapshot> current(Collection<UUID> orderIds) {
-        return projection.read(load(orderIds).stream().map(OwnedOrder::order).toList());
+    Map<UUID, TrackingSnapshot> current(ExecutionScope scope, Collection<UUID> orderIds) {
+        return projection.read(scope, load(scope, orderIds).stream().map(OwnedOrder::order).toList());
     }
 
-    private List<OwnedOrder> load(Collection<UUID> orderIds) {
-        return jdbc.sql(SELECT).param("ids", orderIds).query((row, index) -> new OwnedOrder(
+    private List<OwnedOrder> load(ExecutionScope scope, Collection<UUID> orderIds) {
+        var query = scope.legacy() ? jdbc.sql(SELECT)
+                : jdbc.sql(SELECT.replace("tomato.", "tomato_demo.") + " AND o.scope_id = :scope")
+                        .param("scope", scope.id());
+        return query.param("ids", orderIds).query((row, index) -> new OwnedOrder(
                 row.getObject("customer_id", UUID.class),
                 new Order(row.getObject("id", UUID.class), OrderStatus.valueOf(row.getString("status")),
                         row.getObject("rider_id", UUID.class),

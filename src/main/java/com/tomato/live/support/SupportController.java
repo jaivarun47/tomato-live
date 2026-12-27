@@ -31,7 +31,7 @@ class SupportController {
         this.support = support;
     }
 
-    @PostMapping(path = "/api/support/ask", consumes = MediaType.APPLICATION_JSON_VALUE,
+    @PostMapping(path = {"/api/support/ask", "/api/demo/support/ask"}, consumes = MediaType.APPLICATION_JSON_VALUE,
             produces = MediaType.APPLICATION_JSON_VALUE)
     @PreAuthorize("hasRole('CUSTOMER')")
     @Operation(summary = "Ask a support question about an order you own",
@@ -51,7 +51,7 @@ class SupportController {
     @ApiResponse(responseCode = "404", description = "Order does not exist",
             content = @Content(schema = @Schema(implementation = ApiError.class)))
     public SupportResponse ask(@AuthenticationPrincipal Jwt principal, @Valid @RequestBody Ask request) {
-        return support.ask(AuthenticatedActor.from(principal).id(), request.orderId(), request.question().strip());
+        return support.ask(AuthenticatedActor.from(principal), request.orderId(), request.question().strip());
     }
 
     record Ask(@NotNull @JsonProperty("order_id") UUID orderId,

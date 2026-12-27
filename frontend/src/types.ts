@@ -3,6 +3,7 @@ export type OrderStatus = typeof orderStatuses[number]
 export type Role = 'customer' | 'restaurant' | 'rider' | 'admin'
 export type DemoRole = Exclude<Role, 'admin'>
 export type Workspace = Role | 'setup'
+export type Realm = 'demo' | 'legacy'
 export type Position = { lat: number; lng: number }
 export type Credentials = { id: string; token: string; capacity?: number }
 export type Actor = Credentials & { label: string }
@@ -10,6 +11,8 @@ export type DemoConfig = {
   customers: number; restaurants: number; riders: number; rider_capacity: number; near: Position
 }
 export type DemoActors = { customers: Credentials[]; restaurants: Credentials[]; riders: Credentials[] }
+export type DemoSession = { id: string; expires_at: string; token: string }
+export type DemoAdminOrder = { id: string; total: number; status: OrderStatus; payment_verified: boolean }
 export type OrderDraft = { restaurant_id: string; total: number; delivery_lat: number; delivery_lng: number }
 export type Order = OrderDraft & {
   id: string; customer_id: string; status: OrderStatus; created_at: string; updated_at: string; rider_id?: string

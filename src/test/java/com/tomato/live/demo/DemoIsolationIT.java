@@ -33,7 +33,7 @@ import static org.springframework.boot.test.context.SpringBootTest.WebEnvironmen
 @SpringBootTest(webEnvironment = RANDOM_PORT, properties = {
         "tomato.eval.enabled=true", "tomato.demo.enabled=true", "tomato.demo.admission-enabled=true",
         "tomato.demo.max-active-sessions=3", "tomato.dispatch.poll-millis=100", "tomato.dispatch.retry-millis=200",
-        "tomato.dispatch.offer-seconds=3", "spring.data.redis.timeout=1s",
+        "tomato.dispatch.offer-seconds=3", "spring.data.redis.timeout=1s", "tomato.support.ai.enabled=false",
         "spring.datasource.hikari.maximum-pool-size=2"
 })
 @DirtiesContext(classMode = DirtiesContext.ClassMode.AFTER_CLASS)
@@ -215,6 +215,38 @@ class DemoIsolationIT {
         UUID replacement = api.awaitOffer(members, order);
         assertThat(replacement).isNotEqualTo(expired);
         api.accept(members, replacement).expect(200);
+    }
+
+    @Test
+    void administratorListingAndCustomerEvidenceStayInTheirScope() {
+        var first = api.demo(INVITATION);
+        var second = api.demo(INVITATION);
+        var legacy = api.legacy();
+        UUID order = api.place(first.members());
+        UUID other = api.place(second.members());
+        String listing = "/api/demo/admin/orders";
+        assertThat(api.get(listing, first.admin()).expect(200).json().get(0).path("id").asString()).isEqualTo(order.toString());
+        assertThat(api.get(listing, first.admin()).expect(200).json().size()).isEqualTo(1);
+        assertThat(api.get(listing, second.admin()).expect(200).json().get(0).path("id").asString()).isEqualTo(other.toString());
+        api.get(listing, first.members().customer().token()).expect(403);
+        api.get(listing, legacy.customer().token()).expect(401);
+        api.pay(first, order).expect(200);
+        assertThat(api.get(listing, first.admin()).expect(200).json().get(0).path("payment_verified").asBoolean()).isTrue();
+        assertThat(api.get(listing, second.admin()).expect(200).json().get(0).path("payment_verified").asBoolean()).isFalse();
+        String track = "/api/demo/orders/" + order + "/track";
+        api.get(track, second.members().customer().token()).expect(404);
+        api.get(track, legacy.customer().token()).expect(401);
+        api.get("/api/orders/" + order + "/track", first.members().customer().token()).expect(401);
+        String ask = """
+                {"order_id":"%s","question":"Where is my order?"}
+                """.formatted(order);
+        var support = api.post("/api/demo/support/ask", first.members().customer().token(), ask).expect(200).json();
+        assertThat(support.path("response_mode").asString()).isEqualTo("FALLBACK");
+        assertThat(support.path("payment_verified").asBoolean()).isTrue();
+        assertThat(support.path("order_id").asString()).isEqualTo(order.toString());
+        api.post("/api/demo/support/ask", second.members().customer().token(), ask).expect(404);
+        api.post("/api/demo/support/ask", legacy.customer().token(), ask).expect(401);
+        api.post("/api/support/ask", first.members().customer().token(), ask).expect(401);
     }
 
     @Test

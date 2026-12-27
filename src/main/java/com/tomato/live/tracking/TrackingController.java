@@ -32,7 +32,7 @@ class TrackingController {
         this.streams = streams;
     }
 
-    @GetMapping(path = "/api/orders/{id}/track", produces = MediaType.TEXT_EVENT_STREAM_VALUE)
+    @GetMapping(path = {"/api/orders/{id}/track", "/api/demo/orders/{id}/track"}, produces = MediaType.TEXT_EVENT_STREAM_VALUE)
     @PreAuthorize("hasRole('CUSTOMER')")
     @Operation(summary = "Stream tracking snapshots for the customer's order", description = """
             The first `tracking` event is the current snapshot. Further events carry changed snapshots.
@@ -62,6 +62,7 @@ class TrackingController {
             mediaType = MediaType.APPLICATION_JSON_VALUE, schema = @Schema(implementation = ApiError.class)))
     public void track(@PathVariable UUID id, @AuthenticationPrincipal Jwt principal,
                       HttpServletRequest request, HttpServletResponse response) throws IOException {
-        streams.open(request, response, id, AuthenticatedActor.from(principal).id(), principal.getExpiresAt());
+        var actor = AuthenticatedActor.from(principal);
+        streams.open(request, response, actor.scope(), id, actor.id(), principal.getExpiresAt());
     }
 }

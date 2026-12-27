@@ -1,5 +1,6 @@
 package com.tomato.live.tracking;
 
+import com.tomato.live.demo.ExecutionScope;
 import com.tomato.live.order.OrderStatus;
 import com.tomato.live.rider.RiderLocations;
 import com.tomato.live.rider.RiderLocations.Location;
@@ -27,17 +28,17 @@ public class TrackingProjection {
         this.eta = eta;
     }
 
-    public TrackingSnapshot read(Order order) {
-        return read(List.of(order)).get(order.id());
+    public TrackingSnapshot read(ExecutionScope scope, Order order) {
+        return read(scope, List.of(order)).get(order.id());
     }
 
-    Map<UUID, TrackingSnapshot> read(Collection<Order> orders) {
+    Map<UUID, TrackingSnapshot> read(ExecutionScope scope, Collection<Order> orders) {
         Set<UUID> riderIds = orders.stream().filter(Order::showsLiveRider).map(Order::riderId)
                 .collect(Collectors.toSet());
         Map<UUID, TrackingLocation> riderTracking;
         boolean redisAvailable = true;
         try {
-            riderTracking = locations.trackingLocations(riderIds);
+            riderTracking = locations.trackingLocations(scope, riderIds);
         } catch (ApiException ex) {
             if (!ex.code().equals("RIDER_LOCATION_UNAVAILABLE")) {
                 throw ex;

@@ -19,6 +19,9 @@ export default defineConfig({
       TOMATO_AUTH_JWT_SECRET_BASE64: '',
       POSTGRES_PASSWORD: '',
       PHASE10_ADMIN_TOKEN: '',
+      TOMATO_DEMO_ADMISSION_CODE: '',
+      TOMATO_DEMO_JWT_SECRET_BASE64: '',
+      TOMATO_DEMO_PAYMENT_SECRET: '',
     },
   },
 })

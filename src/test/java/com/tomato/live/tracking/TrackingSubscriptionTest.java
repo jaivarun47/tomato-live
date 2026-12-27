@@ -1,5 +1,6 @@
 package com.tomato.live.tracking;
 
+import com.tomato.live.demo.ExecutionScope;
 import com.tomato.live.order.OrderStatus;
 import jakarta.servlet.AsyncContext;
 import jakarta.servlet.AsyncEvent;
@@ -26,7 +27,7 @@ class TrackingSubscriptionTest {
         UUID order = UUID.randomUUID();
         byte[] initial = {1};
         byte[] terminal = {4};
-        TrackingSubscription stream = new TrackingSubscription(context, socket, Instant.now().plusSeconds(30),
+        TrackingSubscription stream = new TrackingSubscription(context, socket, Instant.now().plusSeconds(30), ExecutionScope.LEGACY,
                 snapshot(order, OrderStatus.PLACED), initial, ignored -> removed.incrementAndGet());
 
         stream.start();

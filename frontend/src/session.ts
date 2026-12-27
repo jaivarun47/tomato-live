@@ -9,9 +9,9 @@ export function readClaims(token: string) {
     const bytes = Uint8Array.from(atob(payload.replace(/-/g, '+').replace(/_/g, '/')), (char) => char.charCodeAt(0))
     const claims = JSON.parse(new TextDecoder().decode(bytes)) as { sub?: unknown; role?: unknown; exp?: unknown }
     if (typeof claims.sub !== 'string' || !isUuid(claims.sub) || typeof claims.role !== 'string' ||
-      !['CUSTOMER', 'RESTAURANT', 'RIDER', 'ADMIN'].includes(claims.role) ||
+      !['CUSTOMER', 'RESTAURANT', 'RIDER', 'ADMIN', 'DEMO_ADMIN'].includes(claims.role) ||
       typeof claims.exp !== 'number' || !Number.isFinite(claims.exp)) return null
-    return { id: claims.sub, role: claims.role.toLowerCase() as Role, expiresAt: claims.exp * 1000 }
+    return { id: claims.sub, role: claims.role.toLowerCase() as Role | 'demo_admin', expiresAt: claims.exp * 1000 }
   } catch {
     return null
   }

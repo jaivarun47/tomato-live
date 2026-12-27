@@ -171,7 +171,11 @@ function TestPayment({ order, api, actor, remember }:
     finally { setBusy(false) }
   }
   return <div className="payment-box">
-    {order.status === 'PLACED' && <details>
+    {order.status === 'PLACED' && api.realm === 'demo' && <>
+      <p className="hint">Use the Admin workspace to verify a simulated payment for this order.</p>
+      <Button variant="secondary" busy={busy} onClick={() => void cancel()}>Cancel order</Button>
+    </>}
+    {order.status === 'PLACED' && api.realm === 'legacy' && <details>
       <summary><CreditCard size={16} /> Test payment for #{shortId(order.id)}</summary>
       <p>Run this in the demo’s private PowerShell session. It uses the local backend and signing secret configured there.</p>
       <code className="payment-command">{command}</code>

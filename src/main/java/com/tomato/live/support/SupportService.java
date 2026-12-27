@@ -1,5 +1,6 @@
 package com.tomato.live.support;
 
+import com.tomato.live.auth.AuthenticatedActor;
 import com.tomato.live.support.SupportResponse.Mode;
 import io.micrometer.core.instrument.MeterRegistry;
 import java.util.Locale;
@@ -24,11 +25,11 @@ class SupportService {
         this.meters = meters;
     }
 
-    SupportResponse ask(UUID customer, UUID order, String question) {
+    SupportResponse ask(AuthenticatedActor customer, UUID order, String question) {
         long started = System.nanoTime();
         meters.counter("tomato.support.requests").increment();
         try {
-            SupportTools.Session session = tools.open(order, customer, question);
+            SupportTools.Session session = tools.open(order, customer.scope(), customer.id(), question);
             SupportAnswers answers = session.prepare();
             SupportModel.Attempt attempt = model.answer(question, session, answers, model.deadline(started));
             Mode mode = attempt.answer() == null ? Mode.FALLBACK : Mode.AI;

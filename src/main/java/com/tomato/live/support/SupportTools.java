@@ -2,6 +2,7 @@ package com.tomato.live.support;
 
 import com.fasterxml.jackson.annotation.JsonFormat;
 import com.fasterxml.jackson.annotation.JsonProperty;
+import com.tomato.live.demo.ExecutionScope;
 import com.tomato.live.order.OrderStatus;
 import com.tomato.live.support.SupportRepository.DispatchState;
 import com.tomato.live.support.SupportRepository.Facts;
@@ -27,19 +28,21 @@ class SupportTools {
         this.meters = meters;
     }
 
-    Session open(UUID order, UUID customer, String question) {
-        return new Session(repository.owned(order, customer), question);
+    Session open(UUID order, ExecutionScope scope, UUID customer, String question) {
+        return new Session(scope, repository.owned(scope, order, customer), question);
     }
 
     final class Session {
         private final Facts facts;
+        private final ExecutionScope scope;
         private final String question;
         private final Map<Tool, Object> results = new EnumMap<>(Tool.class);
         private TrackingSnapshot snapshot;
         private DelayClassification classification;
         private SupportAnswers answers;
 
-        private Session(Facts facts, String question) {
+        private Session(ExecutionScope scope, Facts facts, String question) {
+            this.scope = scope;
             this.facts = facts;
             this.question = question;
         }
@@ -54,7 +57,7 @@ class SupportTools {
                         facts.createdAt(), facts.updatedAt(), facts.observedAt());
                 case DISPATCH -> new DispatchEvidence(facts.dispatch(), facts.order().riderId() != null);
                 case TRACKING -> {
-                    snapshot = tracking.read(facts.order());
+                    snapshot = tracking.read(scope, facts.order());
                     yield TrackingEvidence.from(snapshot);
                 }
                 case DELAY -> {

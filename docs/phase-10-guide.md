@@ -11,7 +11,7 @@ Pop-Location
 powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\frontend\scripts\demo-stack.ps1
 ~~~
 
-Open the loopback frontend URL printed by the script. Leave the private PowerShell session open for payment and admin steps. It has fresh process-scoped credentials for this project. The script assigns loopback ports to the API and frontend, enables evaluator provisioning and disables external AI. Type `exit` in the private shell to stop the frontend and remove its disposable Compose project, database volume and app image.
+Open the loopback frontend URL printed by the script. The private operator shell holds an invitation generated for this disposable project. Use `Set-Clipboard -Value $env:TOMATO_DEMO_ADMISSION_CODE` in that shell to copy it privately, then paste it into the browser and clear the clipboard. The evaluator can use the browser for every step after receiving the invitation. Type `exit` in the operator shell when finished to stop the frontend and remove the disposable Compose project, database volume and app image.
 
 To run just the frontend against an existing authorised local backend, use its loopback port.
 
@@ -22,36 +22,32 @@ npm.cmd ci
 npm.cmd run dev
 ~~~
 
-Vite serves `http://127.0.0.1:5173` by default and proxies API, supported health probes and Swagger. Existing stacks need `TOMATO_EVAL_ENABLED=true` and `TOMATO_AUTH_JWT_SECRET_BASE64` set to use evaluator provisioning. Use the disposable demo for the walkthrough below.
+Vite serves `http://127.0.0.1:5173` by default and proxies API, supported health probes and Swagger. Scoped demo admission requires the scoped runtime settings below. Use the disposable launcher for the local walkthrough.
 
-## Walk through an order
+## Walk through a scoped order
 
-1. In **Demo setup**, create two customers, one restaurant and one rider with capacity two. Leave the centre coordinates at the preset or choose a local centre. The workspace header selects the active actor.
+1. In **Demo setup**, enter the invitation and select **Start demo session**. Admin is now restricted to this scope. The screen shows when it expires. Create two customers, one restaurant and one rider with capacity two. Provisioning is one-time. The workspace header selects the active actor.
 2. Open **Rider** and select **Start simulated movement**. Wait for **Recent ping**. The same rider keeps moving while you switch workspaces.
 3. Open **Customer** and select **Place order** with the nearby preset. The order appears in **Session orders**. **Retry same submission** repeats the saved request with its original idempotency key.
-4. Expand **Test payment** in **Session orders**. Copy its command and run it from the repository root in the private shell.
-
-   ~~~powershell
-   .\frontend\scripts\pay-demo-order.ps1 -OrderId '<order-uuid>' -Amount 249.50
-   ~~~
-
-   Use the exact order total. The helper uses the shell’s `TOMATO_BACKEND_URL` and `TOMATO_PAYMENT_WEBHOOK_SECRET`. With another authorised local stack, pass `-BackendUrl 'http://127.0.0.1:<port>'` or set `TOMATO_BACKEND_URL` in the operator shell. Payment leaves the order **Placed** until the restaurant accepts it. To demonstrate the payment gate, attempt acceptance before payment and retry after the webhook acknowledges it.
+4. To observe payment gating, try accepting the unpaid order in **Restaurant**. Then open **Admin → Simulated payments**, find the order and select **Simulate payment**. Confirm **Payment verified**. The backend generates and verifies a signed test event using the persisted amount. The order stays **Placed** until the restaurant accepts it.
 5. In **Restaurant**, select the order, click **Accept paid order**, then **Mark ready**.
 6. In **Rider**, wait for the dispatch offer and select **Accept offer** promptly. With the default settings, the offer expires after 30 seconds. **Assigned orders** updates after acceptance and an authenticated read.
 7. In **Customer**, confirm **Assigned**, the rider’s location and a straight-line ETA. Select **Mark picked up** in **Rider**, then return to **Customer**. Observe the point and timestamp change on a subsequent ping.
 8. In **Order support**, choose a sample question or type your own and select **Ask support**. Inspect the stage, delay reason, location, ETA and **Tools used**. The disposable demo returns **FALLBACK**.
-9. In **Rider**, select **Mark delivered**. In **Customer**, confirm **Delivered** and **Stream closed**. Select **Stop movement** or end the rider session to stop pings. With an active order, pausing pings for about 60 seconds demonstrates the offline and retained-location states.
-10. In the private shell, copy the CLI-issued admin token. Paste it into **Admin bearer token**, select **Attach admin token**, then clear the clipboard.
+9. In **Rider**, select **Mark delivered**. In **Customer**, confirm **Delivered** and **Stream closed**. The in-transit support answer is marked historical with its original evidence. Select **Ask support** again for the new state.
+10. Select **Stop movement** in Rider or **End demo session** in Admin to clear the working session in this tab. With an active order, pausing pings for about 60 seconds demonstrates offline and retained-location states.
 
-    ~~~powershell
-    Set-Clipboard -Value $env:PHASE10_ADMIN_TOKEN
-    # Run after pasting into the admin form
-    Set-Clipboard -Value ''
-    ~~~
+Reloading, switching execution realms or ending the session clears the browser’s credentials. It does not delete or revoke the retained backend session. If a provisioning response is lost after the server created actors, the browser cannot recover those credentials. End the browser session and start another if admission limits allow.
 
-    **Order inspection** lists known orders authorised by the backend and accepts individual UUIDs. Readiness and liveness are live probes. The Phase 9 figures describe the committed benchmark.
+## Prepare an evaluator invitation
 
-Recreating demo actors replaces the browser’s demo sessions and order list. Reloading clears frontend sessions. For a clean database, exit the private shell and launch a fresh disposable demo.
+1. For an authorised HTTPS evaluation deployment, inject independently generated values for `TOMATO_DEMO_JWT_SECRET_BASE64`, `TOMATO_DEMO_PAYMENT_SECRET` and `TOMATO_DEMO_ADMISSION_CODE` through private backend runtime configuration. Use a Base64 key with at least 32 random bytes, and high-entropy payment and invitation strings of at least 32 characters. Enable `TOMATO_DEMO_ENABLED` and `TOMATO_DEMO_ADMISSION_ENABLED` only when admission is intended. Both default to false.
+2. Send the frontend URL and the invitation privately to the evaluator before the walkthrough. Send the invitation separately from the URL. Keep it out of public instructions, source, recorded logs and frontend build settings. The invitation grants only access to a fresh restricted scope. Legacy JWT signing keys, payment secrets and CLI admin tokens stay with the operator.
+3. The evaluator opens the URL, selects **Enter invitation**, and follows the browser walkthrough. No live operator step is needed. Grant expiry and active and retained session limits apply. Retire the invitation after the evaluation window by disabling admission or rotating the backend invitation through the normal runtime configuration process.
+
+## Legacy operation
+
+Choose **Switch to legacy** for the original evaluator hook and terminal-assisted workflow. Existing stacks need `TOMATO_EVAL_ENABLED=true` and the legacy JWT key. For a legacy order, **Test payment** shows the original local operator command with that order ID and amount. The legacy Admin panel accepts an administrator token issued through the private `issue-admin` command. See the [legacy administrator guide](phase-2-postman.md) and [signed webhook guide](phase-4-postman.md).
 
 ## Run the checks
 
@@ -66,7 +62,7 @@ Pop-Location
 powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\frontend\scripts\demo-stack.ps1 -Qualify
 ~~~
 
-The qualification command also builds production assets. It checks the running OpenAPI paths and drives the walkthrough in Chrome against the isolated backend. Screenshots are written to `target\phase10`.
+The qualification command also builds production assets. It checks the running OpenAPI paths and drives both execution realms in Chrome against the isolated backend. Screenshots are written to `target\phase10.2b`. The [Phase 10.2A reproduction commands](phase-10.2a-report.md#qualification-and-reproduction) build the exact `898cd62` archive and run backend qualification with Java 21 and rollback enabled.
 
 ## Prepare same-origin hosting
 
@@ -74,4 +70,4 @@ Run `npm.cmd ci` and `npm.cmd run build` in `frontend`. Publish `frontend/dist` 
 
 `TOMATO_BACKEND_URL` selects the server-side Vite target for `dev` and `preview`. `VITE_API_BASE_URL` is a public, optional build-time prefix used by the API, health and docs links. Leave it empty for same-origin hosting at the root. A common reverse-proxy path prefix also works when the proxy strips it before forwarding. Keep JWT signing keys, payment keys, database credentials and provider keys out of `VITE_*` settings.
 
-Default public hosting keeps evaluator provisioning disabled unless the evaluation explicitly requires it. Payment requires a local operator and loopback backend. The admin role requires a token issued by the private CLI with the target database and signing configuration. Production authentication and public demo provisioning policy belong to the deployment phase.
+The same-origin proxy must forward `X-Demo-Invitation` and bearer headers and stream both tracking paths without buffering. The scoped workflow does not depend on the legacy evaluator flag. Keep public admission off until the target deployment passes its own migration, header forwarding and SSE checks.

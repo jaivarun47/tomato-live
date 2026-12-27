@@ -1,4 +1,4 @@
-import type { Assignment, DemoActors, DemoConfig, Offer, Order, OrderDraft, OrderStatus, Position, Support } from './types'
+import type { Assignment, DemoActors, DemoAdminOrder, DemoConfig, DemoSession, Offer, Order, OrderDraft, OrderStatus, Position, Realm, Support } from './types'
 
 type ErrorBody = { code?: string; message?: string; violations?: { field: string; message: string }[] }
 
@@ -15,10 +15,11 @@ export function errorText(error: unknown) {
 
 const base = (import.meta.env.VITE_API_BASE_URL ?? '').replace(/\/+$/, '')
 export const docUrl = base + '/docs'
-const orderPath = (id: string) => '/api/orders/' + encodeURIComponent(id)
-const riderPath = (id: string) => '/api/riders/' + encodeURIComponent(id)
 
-export function createApi(expired: (token: string) => void, endpoint = base, send = fetch) {
+export function createApi(expired: (token: string) => void, endpoint = base, send = fetch, realm: Realm = 'legacy') {
+  const root = realm === 'demo' ? '/api/demo' : '/api'
+  const orderPath = (id: string) => root + '/orders/' + encodeURIComponent(id)
+  const riderPath = (id: string) => root + '/riders/' + encodeURIComponent(id)
   async function request(path: string, options: RequestInit, token?: string) {
     const headers = new Headers(options.headers)
     if (token) headers.set('Authorization', 'Bearer ' + token)
@@ -47,10 +48,19 @@ export function createApi(expired: (token: string) => void, endpoint = base, sen
   }
 
   return {
-    provision: (config: DemoConfig, signal?: AbortSignal) => json<DemoActors>('/api/eval/actors', undefined, config, signal),
+    realm,
+    admit: (code: string, signal: AbortSignal) => json<DemoSession>('/api/demo/sessions', undefined, {}, signal,
+      { 'X-Demo-Invitation': code }),
+    provision: (config: DemoConfig, signal?: AbortSignal, admin?: string) =>
+      realm === 'demo' ? json<DemoActors>(root + '/actors', admin, config, signal)
+        : json<DemoActors>('/api/eval/actors', undefined, config, signal),
+    adminOrders: (token: string, signal: AbortSignal) =>
+      json<DemoAdminOrder[]>('/api/demo/admin/orders', token, undefined, signal),
+    simulatePayment: (id: string, token: string, signal: AbortSignal) =>
+      request('/api/demo/orders/' + encodeURIComponent(id) + '/payments/simulate', { method: 'POST', signal }, token),
     order: (id: string, token: string, signal?: AbortSignal) => json<Order>(orderPath(id), token, undefined, signal),
     place: (draft: OrderDraft, key: string, token: string, signal?: AbortSignal) =>
-      json<Order>('/api/orders', token, draft, signal, { 'Idempotency-Key': key }),
+      json<Order>(root + '/orders', token, draft, signal, { 'Idempotency-Key': key }),
     status: (id: string, status: OrderStatus, token: string, signal?: AbortSignal) =>
       json<Order>(orderPath(id) + '/status', token, { status }, signal),
     offers: (id: string, token: string, signal?: AbortSignal) =>
@@ -69,7 +79,7 @@ export function createApi(expired: (token: string) => void, endpoint = base, sen
       headers: { Accept: 'text/event-stream' }, signal,
     }, token),
     ask: (id: string, question: string, token: string, signal?: AbortSignal) =>
-      json<Support>('/api/support/ask', token, { order_id: id, question }, signal),
+      json<Support>(root + '/support/ask', token, { order_id: id, question }, signal),
     health: (probe: 'readiness' | 'liveness', signal?: AbortSignal) =>
       json<{ status: string }>('/actuator/health/' + probe, undefined, undefined, signal),
   }

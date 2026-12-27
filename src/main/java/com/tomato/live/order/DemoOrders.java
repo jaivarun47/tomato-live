@@ -1,8 +1,11 @@
 package com.tomato.live.order;
 
+import com.fasterxml.jackson.annotation.JsonProperty;
 import com.tomato.live.demo.ExecutionScope;
 import com.tomato.live.web.ApiException;
+import java.math.BigDecimal;
 import java.time.OffsetDateTime;
+import java.util.List;
 import java.util.Optional;
 import java.util.UUID;
 import org.springframework.http.HttpStatus;
@@ -40,6 +43,17 @@ class DemoOrders {
                 .param("scope", scope.id()).param("customer", customer).param("key", key).query(ROW).optional();
     }
 
+    List<AdminOrder> forAdmin(ExecutionScope scope) {
+        return jdbc.sql("""
+                SELECT o.id, o.total, o.status, p.order_id IS NOT NULL AS payment_verified
+                FROM tomato_demo.orders o
+                LEFT JOIN tomato_demo.verified_payments p ON p.order_id = o.id AND p.scope_id = o.scope_id
+                WHERE o.scope_id = :scope ORDER BY o.created_at DESC, o.id
+                """).param("scope", scope.id()).query((row, index) -> new AdminOrder(row.getObject("id", UUID.class),
+                row.getBigDecimal("total"), OrderStatus.valueOf(row.getString("status")),
+                row.getBoolean("payment_verified"))).list();
+    }
+
     void lockAdmission(ExecutionScope scope) {
         jdbc.sql("SELECT id FROM tomato_demo.execution_scopes WHERE id = :scope FOR NO KEY UPDATE")
                 .param("scope", scope.id()).query(UUID.class).single();
@@ -66,4 +80,7 @@ class DemoOrders {
                 .param("scope", scope.id()).param("id", order.getId()).param("status", order.getStatus().name())
                 .param("at", order.getUpdatedAt().atOffset(java.time.ZoneOffset.UTC)).update();
     }
+
+    record AdminOrder(UUID id, BigDecimal total, OrderStatus status,
+                      @JsonProperty("payment_verified") boolean paymentVerified) {}
 }

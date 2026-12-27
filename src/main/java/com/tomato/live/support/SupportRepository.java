@@ -1,5 +1,6 @@
 package com.tomato.live.support;
 
+import com.tomato.live.demo.ExecutionScope;
 import com.tomato.live.order.OrderStatus;
 import com.tomato.live.tracking.TrackingProjection.Order;
 import com.tomato.live.tracking.TrackingSnapshot.Position;
@@ -46,8 +47,11 @@ class SupportRepository {
         this.jdbc = jdbc;
     }
 
-    Facts owned(UUID id, UUID customer) {
-        return jdbc.sql(SELECT).param("id", id).param("customer", customer).query((row, index) -> new Facts(
+    Facts owned(ExecutionScope scope, UUID id, UUID customer) {
+        var query = scope.legacy() ? jdbc.sql(SELECT)
+                : jdbc.sql(SELECT.replace("tomato.", "tomato_demo.") + " AND o.scope_id = :scope")
+                        .param("scope", scope.id());
+        return query.param("id", id).param("customer", customer).query((row, index) -> new Facts(
                 new Order(id, OrderStatus.valueOf(row.getString("status")), row.getObject("rider_id", UUID.class),
                         new Position(row.getDouble("latitude"), row.getDouble("longitude")),
                         new Position(row.getDouble("delivery_lat"), row.getDouble("delivery_lng"))),
@@ -55,11 +59,14 @@ class SupportRepository {
                 row.getObject("created_at", OffsetDateTime.class).toInstant(),
                 row.getObject("updated_at", OffsetDateTime.class).toInstant(),
                 row.getObject("observed_at", OffsetDateTime.class).toInstant())).optional()
-                .orElseThrow(() -> inaccessible(id));
+                .orElseThrow(() -> inaccessible(scope, id));
     }
 
-    private RuntimeException inaccessible(UUID id) {
-        if (jdbc.sql("SELECT 1 FROM tomato.orders WHERE id = :id").param("id", id).query(Integer.class)
+    private RuntimeException inaccessible(ExecutionScope scope, UUID id) {
+        var query = scope.legacy() ? jdbc.sql("SELECT 1 FROM tomato.orders WHERE id = :id")
+                : jdbc.sql("SELECT 1 FROM tomato_demo.orders WHERE id = :id AND scope_id = :scope")
+                        .param("scope", scope.id());
+        if (query.param("id", id).query(Integer.class)
                 .optional().isPresent()) {
             return new AccessDeniedException("The order belongs to another actor.");
         }

@@ -1,5 +1,7 @@
 package com.tomato.live.tracking;
 
+import com.tomato.live.demo.DemoScopes;
+import com.tomato.live.demo.ExecutionScope;
 import com.tomato.live.web.ApiException;
 import jakarta.annotation.PostConstruct;
 import jakarta.annotation.PreDestroy;
@@ -33,6 +35,7 @@ class TrackingStreams {
 
     private static final Logger LOG = LoggerFactory.getLogger(TrackingStreams.class);
     private final TrackingSnapshots snapshots;
+    private final DemoScopes scopes;
     private final TrackingSettings settings;
     private final ObjectMapper json;
     private final Semaphore slots;
@@ -40,8 +43,9 @@ class TrackingStreams {
     private final ScheduledExecutorService scheduler = Executors.newSingleThreadScheduledExecutor(
             Thread.ofPlatform().daemon().name("tracking-poll").factory());
 
-    TrackingStreams(TrackingSnapshots snapshots, TrackingSettings settings, ObjectMapper json) {
+    TrackingStreams(TrackingSnapshots snapshots, DemoScopes scopes, TrackingSettings settings, ObjectMapper json) {
         this.snapshots = snapshots;
+        this.scopes = scopes;
         this.settings = settings;
         this.json = json;
         slots = new Semaphore(settings.maxConnections());
@@ -59,10 +63,10 @@ class TrackingStreams {
         subscriptions.forEach(TrackingSubscription::close);
     }
 
-    void open(HttpServletRequest request, HttpServletResponse response, UUID orderId, UUID customerId,
+    void open(HttpServletRequest request, HttpServletResponse response, ExecutionScope scope, UUID orderId, UUID customerId,
               Instant tokenExpiry) throws IOException {
         checkTokenExpiry(tokenExpiry, response);
-        TrackingSnapshot snapshot = snapshots.initial(orderId, customerId);
+        TrackingSnapshot snapshot = snapshots.initial(scope, orderId, customerId);
         byte[] initial = event(snapshot);
         Instant now = checkTokenExpiry(tokenExpiry, response);
         Instant limit = now.plus(settings.lifetime());
@@ -82,7 +86,7 @@ class TrackingStreams {
             response.setHeader("X-Accel-Buffering", "no");
             context = request.startAsync();
             context.setTimeout(Math.max(1, deadline.toEpochMilli() - now.toEpochMilli()));
-            subscription = new TrackingSubscription(context, response.getOutputStream(), deadline, snapshot, initial,
+            subscription = new TrackingSubscription(context, response.getOutputStream(), deadline, scope, snapshot, initial,
                     this::remove);
             subscriptions.add(subscription);
             subscription.start();
@@ -119,14 +123,20 @@ class TrackingStreams {
     }
 
     private void poll() {
-        Map<UUID, List<TrackingSubscription>> active = subscriptions.stream()
+        var active = subscriptions.stream()
                 .filter(TrackingSubscription::active)
-                .collect(Collectors.groupingBy(TrackingSubscription::orderId));
-        if (active.isEmpty()) {
-            return;
-        }
+                .collect(Collectors.groupingBy(TrackingSubscription::scope,
+                        Collectors.groupingBy(TrackingSubscription::orderId)));
+        active.forEach(this::refresh);
+    }
+
+    private void refresh(ExecutionScope scope, Map<UUID, List<TrackingSubscription>> active) {
         try {
-            Map<UUID, TrackingSnapshot> current = snapshots.current(active.keySet());
+            if (!scopes.active(scope)) {
+                active.values().forEach(clients -> clients.forEach(TrackingSubscription::close));
+                return;
+            }
+            Map<UUID, TrackingSnapshot> current = snapshots.current(scope, active.keySet());
             active.forEach((orderId, clients) -> {
                 TrackingSnapshot snapshot = current.get(orderId);
                 if (snapshot != null) {
