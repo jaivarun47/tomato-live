@@ -47,8 +47,12 @@ class DemoRollbackIT {
                 POSTGRES.getJdbcUrl(), POSTGRES.getUsername(), POSTGRES.getPassword()));
         DemoHttp.Session session;
         UUID pending;
+        UUID retainedRun;
+        UUID interruptedRun;
         List<String> versions;
         List<Map<String, Object>> snapshot;
+        String retainedReport;
+        List<Map<String, Object>> interruptedOrders;
         try (Backend running = start(candidate, "candidate-before-rollback", true, false)) {
             DemoHttp api = running.api();
             session = api.demo(INVITATION);
@@ -58,10 +62,25 @@ class DemoRollbackIT {
             api.status(session.members(), pending, "READY").expect(200);
             api.ping(session.members());
             versions = history(jdbc);
-            assertThat(versions).containsExactly("1", "2");
+            assertThat(versions).containsExactly("1", "2", "3");
             snapshot = records(jdbc, pending);
             assertThat(snapshot).hasSize(1);
             assertThat(snapshot.getFirst().get("status")).isEqualTo("READY");
+
+            retainedRun = startSimulation(api, session);
+            await().atMost(Duration.ofSeconds(15)).until(() -> simulationOrders(jdbc, retainedRun).size() > 0);
+            api.post("/api/demo/simulations/" + retainedRun + "/cancel", session.admin(), "{}").expect(200);
+            await().atMost(Duration.ofSeconds(15)).until(() -> cleaned(jdbc, retainedRun));
+            retainedReport = report(jdbc, retainedRun);
+            assertThat(retainedReport).contains("CANCELLED");
+
+            interruptedRun = startSimulation(api, session);
+            await().atMost(Duration.ofSeconds(15)).until(() -> jdbc.queryForObject(
+                    "SELECT count(*) FROM tomato_demo.dispatch_jobs WHERE scope_id = ?", Integer.class, interruptedRun) > 0);
+            running.process().destroyForcibly();
+            assertThat(running.process().waitFor(10, TimeUnit.SECONDS)).isTrue();
+            interruptedOrders = simulationOrders(jdbc, interruptedRun);
+            assertThat(interruptedOrders).isNotEmpty();
         }
 
         try (Backend running = start(baseline, "baseline-898cd62", false, true)) {
@@ -81,6 +100,9 @@ class DemoRollbackIT {
             assertThat(jdbc.queryForObject("SELECT rider_id FROM tomato.dispatch_offers WHERE order_id = ?",
                     UUID.class, order)).isEqualTo(legacy.rider().id());
             assertThat(records(jdbc, pending)).isEqualTo(snapshot);
+            assertThat(simulationOrders(jdbc, interruptedRun)).isEqualTo(interruptedOrders);
+            assertThat(report(jdbc, retainedRun)).isEqualTo(retainedReport);
+            assertThat(report(jdbc, interruptedRun)).isNull();
             assertThat(history(jdbc)).isEqualTo(versions);
             assertThat(jdbc.queryForObject("SELECT count(*) FROM tomato_demo.dispatch_offers", Integer.class)).isZero();
             assertThat(jdbc.queryForList("SELECT version FROM tomato.flyway_schema_history WHERE version IS NOT NULL ORDER BY installed_rank",
@@ -96,7 +118,36 @@ class DemoRollbackIT {
             assertThat(jdbc.queryForObject("SELECT count(*) FROM tomato_demo.dispatch_jobs WHERE order_id = ?",
                     Integer.class, pending)).isZero();
             assertThat(history(jdbc)).isEqualTo(versions);
+            await().atMost(Duration.ofSeconds(40)).until(() -> cleaned(jdbc, interruptedRun));
+            assertThat(report(jdbc, interruptedRun)).contains("INTERRUPTED", "WORKER_LEASE_EXPIRED");
+            assertThat(simulationOrders(jdbc, interruptedRun)).isEmpty();
+            assertThat(report(jdbc, retainedRun)).isEqualTo(retainedReport);
         }
+    }
+
+    private static UUID startSimulation(DemoHttp api, DemoHttp.Session session) {
+        return api.post("/api/demo/simulations", session.admin(), """
+                {"profile":"SMOKE","requestId":"%s","aiRequested":false}
+                """.formatted(UUID.randomUUID())).expect(202).id();
+    }
+
+    private static boolean cleaned(JdbcTemplate jdbc, UUID run) {
+        return Boolean.TRUE.equals(jdbc.queryForObject(
+                "SELECT cleaned_at IS NOT NULL FROM tomato_demo.simulation_runs WHERE id = ?", Boolean.class, run));
+    }
+
+    private static String report(JdbcTemplate jdbc, UUID run) {
+        return jdbc.queryForObject("SELECT report::text FROM tomato_demo.simulation_runs WHERE id = ?", String.class, run);
+    }
+
+    private static List<Map<String, Object>> simulationOrders(JdbcTemplate jdbc, UUID run) {
+        return jdbc.queryForList("""
+                SELECT o.id, o.status, o.updated_at, p.event_id, p.amount, j.due_at
+                FROM tomato_demo.orders o
+                LEFT JOIN tomato_demo.verified_payments p ON p.order_id = o.id AND p.scope_id = o.scope_id
+                LEFT JOIN tomato_demo.dispatch_jobs j ON j.order_id = o.id AND j.scope_id = o.scope_id
+                WHERE o.scope_id = ? ORDER BY o.id
+                """, run);
     }
 
     private static List<String> history(JdbcTemplate jdbc) {
@@ -118,7 +169,7 @@ class DemoRollbackIT {
         try (var socket = new ServerSocket(0, 1, InetAddress.getByName("127.0.0.1"))) {
             port = socket.getLocalPort();
         }
-        Path log = Path.of("target", "phase10.2", label + ".log");
+        Path log = Path.of("target", "phase10.2c", label + ".log");
         Files.createDirectories(log.getParent());
         String java = Path.of(System.getProperty("java.home"), "bin", "java").toString();
         var builder = new ProcessBuilder(java, "-Xmx256m", "-jar", jar.toString());
@@ -136,6 +187,7 @@ class DemoRollbackIT {
         env.put("TOMATO_PAYMENT_WEBHOOK_SECRET", TestWebhook.SECRET);
         env.put("TOMATO_DEMO_ENABLED", Boolean.toString(demo));
         env.put("TOMATO_DEMO_ADMISSION_ENABLED", Boolean.toString(demo));
+        env.put("TOMATO_DEMO_SIMULATOR_ENABLED", Boolean.toString(demo));
         env.put("TOMATO_DEMO_ADMISSION_CODE", INVITATION);
         env.put("TOMATO_DEMO_JWT_SECRET_BASE64", DEMO_KEY);
         env.put("TOMATO_DEMO_PAYMENT_SECRET", DEMO_PAYMENT_KEY);
@@ -160,6 +212,9 @@ class DemoRollbackIT {
     private record Backend(Process process, DemoHttp api) implements AutoCloseable {
         @Override
         public void close() throws InterruptedException {
+            if (!process.isAlive()) {
+                return;
+            }
             process.destroy();
             if (!process.waitFor(10, TimeUnit.SECONDS)) {
                 process.destroyForcibly();

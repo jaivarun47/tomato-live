@@ -164,14 +164,18 @@ public class DispatchRepository {
         return jdbc.sql("SELECT clock_timestamp()").query(OffsetDateTime.class).single();
     }
 
-    List<ScopedDueJob> dueDemo(int limit) {
+    List<ScopedDueJob> dueDemo(int limit, boolean simulation) {
         return jdbc.sql("""
                 SELECT j.scope_id, j.order_id, j.due_at FROM tomato_demo.dispatch_jobs j
                 JOIN tomato_demo.execution_scopes e ON e.id = j.scope_id
                 JOIN tomato_demo.demo_sessions s ON s.id = e.session_id
+                LEFT JOIN tomato_demo.simulation_runs r ON r.id = e.simulation_run_id
                 WHERE j.due_at <= statement_timestamp() AND s.expires_at > clock_timestamp()
+                  AND (e.simulation_run_id IS NOT NULL) = :simulation
+                  AND (e.simulation_run_id IS NULL OR (r.state = 'RUNNING'
+                    AND r.deadline > clock_timestamp() AND r.lease_until > clock_timestamp()))
                 ORDER BY j.due_at, j.order_id LIMIT :limit
-                """).param("limit", limit).query((row, index) -> new ScopedDueJob(
+                """).param("limit", limit).param("simulation", simulation).query((row, index) -> new ScopedDueJob(
                 ExecutionScope.demo(row.getObject("scope_id", UUID.class)),
                 new DueJob(row.getObject("order_id", UUID.class), row.getObject("due_at", OffsetDateTime.class)))).list();
     }

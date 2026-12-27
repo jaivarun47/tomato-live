@@ -15,7 +15,6 @@ import org.springframework.stereotype.Repository;
 
 @Repository
 class DemoOrders {
-    private static final int ORDER_LIMIT = 32;
     private static final String SELECT = """
             SELECT id, customer_id, restaurant_id, total, delivery_lat, delivery_lng, status, created_at, updated_at
             FROM tomato_demo.orders WHERE scope_id = :scope
@@ -60,9 +59,11 @@ class DemoOrders {
     }
 
     int insert(ExecutionScope scope, UUID customer, String key, CreateOrderRequest request) {
-        int count = jdbc.sql("SELECT count(*) FROM tomato_demo.orders WHERE scope_id = :scope")
-                .param("scope", scope.id()).query(Integer.class).single();
-        if (count >= ORDER_LIMIT) {
+        boolean full = jdbc.sql("""
+                SELECT (SELECT count(*) FROM tomato_demo.orders WHERE scope_id = :scope) >= order_limit
+                FROM tomato_demo.execution_scopes WHERE id = :scope
+                """).param("scope", scope.id()).query(Boolean.class).single();
+        if (full) {
             throw new ApiException(HttpStatus.TOO_MANY_REQUESTS, "DEMO_ORDER_LIMIT", "This demo session has reached its order limit.");
         }
         return jdbc.sql("""

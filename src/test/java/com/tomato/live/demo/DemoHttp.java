@@ -15,7 +15,7 @@ import tools.jackson.databind.ObjectMapper;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.awaitility.Awaitility.await;
 
-final class DemoHttp {
+public final class DemoHttp {
     static final String ACTORS = """
             {"customers":1,"restaurants":1,"riders":1,"rider_capacity":1,"near":{"lat":28,"lng":77}}
             """;
@@ -24,22 +24,22 @@ final class DemoHttp {
     private final ObjectMapper json = new ObjectMapper();
     private final int port;
 
-    DemoHttp(int port) {
+    public DemoHttp(int port) {
         this.port = port;
     }
 
-    static String key() {
+    public static String key() {
         byte[] bytes = new byte[32];
         new SecureRandom().nextBytes(bytes);
         return Base64.getEncoder().encodeToString(bytes);
     }
 
-    Reply post(String path, String token, String body, String... headers) {
+    public Reply post(String path, String token, String body, String... headers) {
         return request(path, token, body == null ? HttpRequest.BodyPublishers.noBody()
                 : HttpRequest.BodyPublishers.ofString(body), headers);
     }
 
-    Reply get(String path, String token) {
+    public Reply get(String path, String token) {
         return request(path, token, null);
     }
 
@@ -66,7 +66,7 @@ final class DemoHttp {
         }
     }
 
-    Session demo(String invitation) {
+    public Session demo(String invitation) {
         Reply created = post("/api/demo/sessions", null, null, "X-Demo-Invitation", invitation).expect(201);
         String admin = created.json().path("token").asString();
         var members = post("/api/demo/actors", admin, ACTORS).expect(201).json();
@@ -74,7 +74,7 @@ final class DemoHttp {
         return new Session(UUID.fromString(created.json().path("id").asString()), admin, ids);
     }
 
-    Members legacy() {
+    public Members legacy() {
         var members = post("/api/eval/actors", null, ACTORS).expect(200).json();
         return new Members("/api", actor(members, "customers"), actor(members, "restaurants"), actor(members, "riders"));
     }
@@ -90,7 +90,7 @@ final class DemoHttp {
                 """.formatted(restaurant), "Idempotency-Key", key);
     }
 
-    UUID place(Members members) {
+    public UUID place(Members members) {
         return order(members, members.restaurant().id(), UUID.randomUUID().toString()).expect(201).id();
     }
 
@@ -108,7 +108,7 @@ final class DemoHttp {
         return post(TestWebhook.PATH, null, body, "X-Signature", TestWebhook.sign(body));
     }
 
-    void ping(Members members) {
+    public void ping(Members members) {
         post(members.riderPath() + "/location", members.rider().token(), POINT).expect(204);
     }
 
@@ -131,24 +131,24 @@ final class DemoHttp {
         return post(members.riderPath() + "/offers/" + offer + "/accept", members.rider().token(), null);
     }
 
-    record Reply(int code, JsonNode json) {
-        Reply expect(int expected) {
+    public record Reply(int code, JsonNode json) {
+        public Reply expect(int expected) {
             assertThat(code).as("HTTP status for code %s", json.path("code").asString("")).isEqualTo(expected);
             return this;
         }
 
-        UUID id() {
+        public UUID id() {
             return UUID.fromString(json.path("id").asString());
         }
     }
 
-    record Credential(UUID id, String token) {
+    public record Credential(UUID id, String token) {
         @Override public String toString() { return id.toString(); }
     }
-    record Members(String prefix, Credential customer, Credential restaurant, Credential rider) {
+    public record Members(String prefix, Credential customer, Credential restaurant, Credential rider) {
         String riderPath() { return prefix + "/riders/" + rider.id(); }
     }
-    record Session(UUID id, String admin, Members members) {
+    public record Session(UUID id, String admin, Members members) {
         @Override public String toString() { return id.toString(); }
     }
 }

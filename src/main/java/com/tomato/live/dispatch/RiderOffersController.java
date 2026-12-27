@@ -37,14 +37,11 @@ import org.springframework.web.bind.annotation.RestController;
 class RiderOffersController {
 
     private final DemoScopes scopes;
-    private final DispatchRepository dispatch;
     private final DispatchTransactions transactions;
     private final MeterRegistry meters;
 
-    RiderOffersController(DemoScopes scopes, DispatchRepository dispatch,
-                          DispatchTransactions transactions, MeterRegistry meters) {
+    RiderOffersController(DemoScopes scopes, DispatchTransactions transactions, MeterRegistry meters) {
         this.scopes = scopes;
-        this.dispatch = dispatch;
         this.transactions = transactions;
         this.meters = meters;
     }
@@ -54,7 +51,7 @@ class RiderOffersController {
     @ApiResponse(responseCode = "200", description = "Current offers, possibly empty", useReturnTypeSchema = true)
     public OfferList list(@AuthenticationPrincipal Jwt principal, @PathVariable UUID id) {
         ExecutionScope scope = authorize(principal, id);
-        return new OfferList(dispatch.actionable(scope, id).stream()
+        return new OfferList(transactions.offers(scope, id).stream()
                 .map(offer -> new OfferEntry(offer.id(), offer.orderId())).toList());
     }
 

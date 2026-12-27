@@ -1,5 +1,10 @@
 -- KEYS: GEO index, heartbeat ZSET, optional last-known key.
 -- ARGV: timeout ms, batch limit, optional rider/lng/lat/retention ms.
+-- A fourth key fences simulation writes even if an earlier client call timed out.
+if KEYS[4] and redis.call('GET', KEYS[4]) ~= 'open' then
+    return 0
+end
+
 local geo_type = redis.call('TYPE', KEYS[1]).ok
 local heartbeat_type = redis.call('TYPE', KEYS[2]).ok
 if (geo_type ~= 'none' and geo_type ~= 'zset') or (heartbeat_type ~= 'none' and heartbeat_type ~= 'zset') then

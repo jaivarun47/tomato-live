@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useRef, useState, type FormEvent } from 'react'
 import { CreditCard, KeyRound, RefreshCw } from 'lucide-react'
 import { ApiError, errorText, type Api } from './api'
-import type { DemoAdminOrder, DemoSession } from './types'
+import type { DemoAdminOrder, DemoSession, InferencePreference } from './types'
 import { Alert, Button, Card, Empty, Field, money, shortId, Status } from './ui'
 
 export function DemoAdmission({ api, admit }: { api: Api; admit: (session: DemoSession) => void }) {
@@ -58,7 +58,43 @@ export function DemoAdmin({ api, session, end, setup }:
       </div>}
     </Card>
     {session && <DemoPayments key={session.id} api={api} token={session.token} />}
+    {session && <ManualInference key={'inference/' + session.id} api={api} token={session.token} />}
   </div>
+}
+
+function ManualInference({ api, token }: { api: Api; token: string }) {
+  const [preference, setPreference] = useState<InferencePreference>()
+  const [busy, setBusy] = useState(false)
+  const [error, setError] = useState('')
+  const operation = useRef<AbortController | null>(null)
+  const update = useCallback(async (requested?: boolean) => {
+    if (operation.current) return
+    const controller = new AbortController()
+    operation.current = controller
+    setBusy(true)
+    setError('')
+    try {
+      const value = await api.inference(token, controller.signal, requested)
+      if (!controller.signal.aborted) setPreference(value)
+    } catch (failure) {
+      if (!controller.signal.aborted) setError(errorText(failure))
+    } finally {
+      if (operation.current === controller) operation.current = null
+      if (!controller.signal.aborted) setBusy(false)
+    }
+  }, [api, token])
+  useEffect(() => {
+    void update()
+    return () => { operation.current?.abort(); operation.current = null }
+  }, [update])
+  return <Card title="Session support inference"><div className="stack">
+    {preference && <label className="sim-checkbox"><input type="checkbox" checked={preference.requested} disabled={busy}
+      onChange={(event) => void update(event.target.checked)} />Permit AI in this manual demo session</label>}
+    {preference && <p className="hint">{preference.globalAiEnabled ? 'Support can use the configured provider when this preference allows it.'
+      : 'Global AI is off. This session uses deterministic support regardless of its saved preference.'}</p>}
+    {error && <Alert>{error}</Alert>}
+    {error && !preference && <Button variant="secondary" onClick={() => void update()}>Retry settings</Button>}
+  </div></Card>
 }
 
 function DemoPayments({ api, token }: { api: Api; token: string }) {

@@ -53,6 +53,7 @@ To run the JAR outside Compose, configure reachable PostgreSQL and Redis instanc
 | `TOMATO_EVAL_ENABLED` | Defaults to `false`. Set to `true` to enable `POST /api/eval/actors`. |
 | `TOMATO_DEMO_ENABLED` | Defaults to `false`. Enables scoped routes and the independent `tomato_demo` migrations. |
 | `TOMATO_DEMO_ADMISSION_ENABLED` | Defaults to `false`. Enables invitation-based admission when scoped routes are enabled. |
+| `TOMATO_DEMO_SIMULATOR_ENABLED` | Defaults to `false`. Enables the restricted Simulator API and workload execution when scoped routes are enabled. |
 | `TOMATO_DEMO_ADMISSION_CODE` | Private evaluator invitation of 32–256 characters. |
 | `TOMATO_DEMO_JWT_SECRET_BASE64`, `TOMATO_DEMO_PAYMENT_SECRET` | Separate server-side demo JWT key and simulated-payment signing secret. Supply them through private runtime configuration. |
 | `TOMATO_DEMO_SESSION_SECONDS`, `TOMATO_DEMO_MAX_ACTIVE_SESSIONS`, `TOMATO_DEMO_MAX_RETAINED_SESSIONS` | Session lifetime and admission limits. Defaults are 3,600 seconds, 12 active sessions and 128 retained sessions. |
@@ -165,5 +166,7 @@ powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\frontend\scripts\demo-
 ~~~
 
 Open the loopback frontend URL printed by the launcher. The [demo guide](docs/phase-10-guide.md) covers private invitation handoff, the browser walkthrough, legacy operation and same-origin hosting. The [Phase 10.2B report](docs/phase-10.2b-report.md) records qualification and rollback evidence.
+
+Add `-Simulator` to the disposable launcher to try the scoped Simulator workspace. Its run sizes, cleanup checks and reproduction commands are in the [Phase 10.2C report](docs/phase-10.2c-report.md).
 
 See the implementation and verification reports. [Phase 1](docs/phase-1-report.md) · [Phase 2](docs/phase-2-report.md) · [Phase 3](docs/phase-3-report.md) · [Phase 4](docs/phase-4-report.md) · [Phase 5](docs/phase-5-report.md) · [Phase 6](docs/phase-6-report.md) · [Phase 7](docs/phase-7-report.md) · [Phase 7.1](docs/phase-7.1-report.md) · [Phase 8](docs/phase-8-report.md) · [Phase 9](docs/phase-9-report.md)

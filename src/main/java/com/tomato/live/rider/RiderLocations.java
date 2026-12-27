@@ -62,9 +62,21 @@ public class RiderLocations {
     }
 
     void update(ExecutionScope scope, UUID riderId, double latitude, double longitude) {
+        write(scope, riderId, latitude, longitude, false);
+    }
+
+    public void updateSimulation(ExecutionScope scope, UUID riderId, double latitude, double longitude) {
+        write(scope, riderId, latitude, longitude, true);
+    }
+
+    private void write(ExecutionScope scope, UUID riderId, double latitude, double longitude, boolean fenced) {
         validateCoordinates(latitude, longitude);
-        List<String> primaryKeys = keys(scope);
-        long written = execute(WRITE, List.of(primaryKeys.get(0), primaryKeys.get(1), retained(scope, riderId)),
+        List<String> writeKeys = new ArrayList<>(keys(scope));
+        writeKeys.add(retained(scope, riderId));
+        if (fenced) {
+            writeKeys.add(scope.simulationPermitKey());
+        }
+        long written = execute(WRITE, writeKeys,
                 timeoutMillis, INGEST_CLEANUP_LIMIT, riderId.toString(), Double.toString(longitude),
                 Double.toString(latitude), retentionMillis, scope.legacy() ? "" : retentionMillis);
         if (written != 1) {
@@ -147,6 +159,15 @@ public class RiderLocations {
 
     private static String retained(ExecutionScope scope, UUID riderId) {
         return (scope.legacy() ? LAST_KNOWN_PREFIX : scope.redisPrefix() + "last:") + riderId;
+    }
+
+    public static List<String> ownedKeys(ExecutionScope scope, Collection<UUID> riders) {
+        if (scope.legacy()) {
+            throw new IllegalArgumentException("Scoped rider keys are required.");
+        }
+        List<String> owned = new ArrayList<>(keys(scope));
+        riders.forEach(id -> owned.add(retained(scope, id)));
+        return owned;
     }
 
     private <T> T execute(RedisScript<T> script, List<String> keys, String... args) {

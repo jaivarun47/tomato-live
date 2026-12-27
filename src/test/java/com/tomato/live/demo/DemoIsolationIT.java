@@ -83,9 +83,10 @@ class DemoIsolationIT {
         assertThat(jdbc.queryForList("SELECT version FROM tomato.flyway_schema_history WHERE version IS NOT NULL ORDER BY installed_rank",
                 String.class)).containsExactly("1", "2", "3", "4", "5");
         assertThat(jdbc.queryForList("SELECT version FROM tomato_demo.flyway_schema_history WHERE version IS NOT NULL ORDER BY installed_rank",
-                String.class)).containsExactly("1", "2");
+                String.class)).containsExactly("1", "2", "3");
         var first = api.demo(INVITATION);
         var second = api.demo(INVITATION);
+        api.get("/api/demo/simulations", first.admin()).expect(404);
         var legacy = api.legacy();
         var a = first.members();
         var b = second.members();

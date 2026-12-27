@@ -169,6 +169,6 @@ public class OrderService {
         return new ApiException(HttpStatus.NOT_FOUND, "NOT_FOUND", "The requested resource was not found.");
     }
 
-    record Creation(OrderResponse order, boolean created) {
+    public record Creation(OrderResponse order, boolean created) {
     }
 }

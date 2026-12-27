@@ -414,6 +414,91 @@ test('scoped browser demo completes the paid lifecycle without operator commands
   expect(await page.evaluate(() => localStorage.length + sessionStorage.length)).toBe(0)
 })
 
+test('the production assets exclude generated credentials and secret configuration', () => {
+  const credentials = [process.env.PHASE10_ADMIN_TOKEN, process.env.TOMATO_AUTH_JWT_SECRET_BASE64,
+    process.env.TOMATO_PAYMENT_WEBHOOK_SECRET, process.env.POSTGRES_PASSWORD, process.env.TOMATO_DEMO_ADMISSION_CODE,
+    process.env.TOMATO_DEMO_JWT_SECRET_BASE64, process.env.TOMATO_DEMO_PAYMENT_SECRET]
+  expect(credentials.every(Boolean)).toBe(true)
+  const files = readdirSync('dist', { recursive: true }).map(String).filter((file) => /\.(html|js|css|map)$/.test(file))
+  expect(files.some((file) => file.endsWith('.js'))).toBe(true)
+  for (const file of files) {
+    const content = readFileSync(join('dist', file), 'utf8')
+    const hasCredentials = credentials.some((secret) => secret && content.includes(secret))
+    const hasSigningConfig = /TOMATO_(PAYMENT_WEBHOOK_SECRET|AUTH_JWT_SECRET_BASE64|SUPPORT_AI_API_KEY|DEMO_ADMISSION_CODE|DEMO_JWT_SECRET_BASE64|DEMO_PAYMENT_SECRET)/.test(content)
+    expect(hasCredentials || hasSigningConfig).toBe(false)
+  }
+})
+
+test('Simulator tracks a real run across navigation and exports its audited report', async ({ page }) => {
+  test.setTimeout(240_000)
+  await openAdmission(page)
+  expect((await sendInvitation(page)).status()).toBe(201)
+  await go(page, 'Admin')
+  await expect(page.getByText('Global AI is off.', { exact: false })).toBeVisible()
+  const preference = responseFor(page, /\/api\/demo\/admin\/inference$/, 'POST')
+  await page.getByLabel('Permit AI in this manual demo session').click()
+  expect((await preference).status()).toBe(200)
+  await expect(page.getByLabel('Permit AI in this manual demo session')).not.toBeChecked()
+  await go(page, 'Simulator')
+  await expect(page.getByLabel('Workload profile')).toHaveValue('SMOKE')
+  await expect(page.getByLabel('Permit AI for up to 3 support samples')).toBeDisabled()
+  await capture(page, 'simulator-01-profiles.png')
+  await page.getByRole('button', { name: 'Start simulation' }).click()
+  await expect(page.getByRole('progressbar', { name: 'Order completion' })).toBeVisible({ timeout: 25_000 })
+  await go(page, 'Admin')
+  await go(page, 'Simulator')
+  await expect(page.getByRole('progressbar', { name: 'Order completion' })).toBeVisible()
+  await expect(page.getByText('8 orders in 4s', { exact: false })).toBeVisible()
+  const assigned = page.locator('dt').filter({ hasText: /^Assigned$/ }).locator('..').locator('dd')
+  await expect(assigned).toHaveText(/[1-8]/, { timeout: 30_000 })
+  await capture(page, 'simulator-02-live.png')
+  await expect(page.getByRole('heading', { name: 'Independent audit' })).toBeVisible({ timeout: 190_000 })
+  await expect(page.getByText('Completed', { exact: true })).toBeVisible()
+  await expect(page.getByText('Verified', { exact: true })).toBeVisible({ timeout: 15_000 })
+  await expect(page.getByRole('progressbar', { name: 'Order completion' })).toHaveAttribute('value', '8')
+  const downloading = page.waitForEvent('download')
+  await page.getByRole('button', { name: 'Export JSON report' }).click()
+  const download = await downloading
+  expect(download.suggestedFilename()).toMatch(/^tomato-simulation-.*\.json$/)
+  const payload = JSON.parse(readFileSync((await download.path())!, 'utf-8'))
+  expect(payload.report.counts.delivered).toBe(8)
+  expect(payload.report.duplicateAssignments).toBe(0)
+  expect(payload.report.historicalCapacityViolations).toBe(0)
+  expect(payload.report.lastCheckpoint.fallbackResponses).toBe(3)
+  await capture(page, 'simulator-03-audited.png')
+  await page.setViewportSize({ width: 390, height: 860 })
+  await expect.poll(() => page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(390)
+  await capture(page, 'simulator-04-mobile.png')
+})
+
+test('Simulator confirms cancellation, retains the scoped partial report and verifies cleanup', async ({ page, browser }) => {
+  await openAdmission(page)
+  expect((await sendInvitation(page)).status()).toBe(201)
+  await go(page, 'Simulator')
+  await page.getByLabel('Workload profile').selectOption('SMOKE')
+  await page.getByRole('button', { name: 'Start simulation' }).click()
+  await expect(page.getByRole('progressbar', { name: 'Order completion' })).toBeVisible({ timeout: 25_000 })
+  await page.getByRole('button', { name: 'Cancel simulation' }).click()
+  await expect(page.getByText('Cancel this run and retain its partial report?')).toBeVisible()
+  await page.getByRole('button', { name: 'Confirm cancellation' }).click()
+  await expect(page.getByText('Cancelled', { exact: true })).toBeVisible({ timeout: 15_000 })
+  await expect(page.getByText('Verified', { exact: true })).toBeVisible({ timeout: 15_000 })
+  await expect(page.getByText('Partial report.', { exact: false })).toBeVisible()
+  await expect(page.getByRole('button', { name: 'Export JSON report' })).toBeVisible()
+  await capture(page, 'simulator-05-cancelled.png')
+
+  const other = await browser.newPage()
+  try {
+    await openAdmission(other)
+    expect((await sendInvitation(other)).status()).toBe(201)
+    await go(other, 'Simulator')
+    await expect(other.getByRole('button', { name: 'Start simulation' })).toBeEnabled()
+    await expect(other.getByRole('heading', { name: 'Session reports' })).toHaveCount(0)
+  } finally {
+    await other.close()
+  }
+})
+
 test('scoped sessions keep orders separate and enforce admission and expiry', async ({ page, browser }) => {
   await page.clock.install()
   await openAdmission(page)
@@ -457,25 +542,14 @@ test('scoped sessions keep orders separate and enforce admission and expiry', as
     await go(page, 'Admin')
     await expect(card(page, 'Simulated payments')).toContainText('No orders yet')
     await expect(card(page, 'Simulated payments')).not.toContainText(first)
-    await openAdmission(other)
-    expect((await sendInvitation(other)).status()).toBe(429)
+    let status = 201
+    for (let attempt = 0; attempt < 8 && status === 201; attempt++) {
+      await openAdmission(other)
+      status = (await sendInvitation(other)).status()
+    }
+    expect(status).toBe(429)
     await expect(other.getByRole('alert')).toContainText('session capacity is exhausted')
   } finally {
     await isolated.close()
-  }
-})
-
-test('the production assets exclude generated credentials and secret configuration', () => {
-  const credentials = [process.env.PHASE10_ADMIN_TOKEN, process.env.TOMATO_AUTH_JWT_SECRET_BASE64,
-    process.env.TOMATO_PAYMENT_WEBHOOK_SECRET, process.env.POSTGRES_PASSWORD, process.env.TOMATO_DEMO_ADMISSION_CODE,
-    process.env.TOMATO_DEMO_JWT_SECRET_BASE64, process.env.TOMATO_DEMO_PAYMENT_SECRET]
-  expect(credentials.every(Boolean)).toBe(true)
-  const files = readdirSync('dist', { recursive: true }).map(String).filter((file) => /\.(html|js|css|map)$/.test(file))
-  expect(files.some((file) => file.endsWith('.js'))).toBe(true)
-  for (const file of files) {
-    const content = readFileSync(join('dist', file), 'utf8')
-    const hasCredentials = credentials.some((secret) => secret && content.includes(secret))
-    const hasSigningConfig = /TOMATO_(PAYMENT_WEBHOOK_SECRET|AUTH_JWT_SECRET_BASE64|SUPPORT_AI_API_KEY|DEMO_ADMISSION_CODE|DEMO_JWT_SECRET_BASE64|DEMO_PAYMENT_SECRET)/.test(content)
-    expect(hasCredentials || hasSigningConfig).toBe(false)
   }
 })

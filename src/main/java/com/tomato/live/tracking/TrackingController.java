@@ -1,6 +1,7 @@
 package com.tomato.live.tracking;
 
 import com.tomato.live.auth.AuthenticatedActor;
+import com.tomato.live.demo.DemoJwtTokens;
 import com.tomato.live.web.ApiError;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.media.Content;
@@ -33,7 +34,7 @@ class TrackingController {
     }
 
     @GetMapping(path = {"/api/orders/{id}/track", "/api/demo/orders/{id}/track"}, produces = MediaType.TEXT_EVENT_STREAM_VALUE)
-    @PreAuthorize("hasRole('CUSTOMER')")
+    @PreAuthorize("hasRole('CUSTOMER') or hasRole('SIM_TRACKER')")
     @Operation(summary = "Stream tracking snapshots for the customer's order", description = """
             The first `tracking` event is the current snapshot. Further events carry changed snapshots.
             `rider_id` is null until acceptance. `rider_online` is null without live presence information,
@@ -62,6 +63,11 @@ class TrackingController {
             mediaType = MediaType.APPLICATION_JSON_VALUE, schema = @Schema(implementation = ApiError.class)))
     public void track(@PathVariable UUID id, @AuthenticationPrincipal Jwt principal,
                       HttpServletRequest request, HttpServletResponse response) throws IOException {
+        if ("SIM_TRACKER".equals(principal.getClaimAsString("role"))) {
+            streams.open(request, response, DemoJwtTokens.scope(principal), id,
+                    UUID.fromString(principal.getSubject()), principal.getExpiresAt());
+            return;
+        }
         var actor = AuthenticatedActor.from(principal);
         streams.open(request, response, actor.scope(), id, actor.id(), principal.getExpiresAt());
     }

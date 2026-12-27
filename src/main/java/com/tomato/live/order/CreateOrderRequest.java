@@ -9,7 +9,7 @@ import jakarta.validation.constraints.Positive;
 import java.math.BigDecimal;
 import java.util.UUID;
 
-record CreateOrderRequest(
+public record CreateOrderRequest(
         @JsonProperty("restaurant_id") @NotNull UUID restaurantId,
         @NotNull @Positive @Digits(integer = 10, fraction = 2) BigDecimal total,
         @JsonProperty("delivery_lat") @NotNull @Digits(integer = 2, fraction = 8)

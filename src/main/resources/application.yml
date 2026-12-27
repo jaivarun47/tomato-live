@@ -62,6 +62,7 @@ tomato:
   demo:
     enabled: ${TOMATO_DEMO_ENABLED:false}
     admission-enabled: ${TOMATO_DEMO_ADMISSION_ENABLED:false}
+    simulator-enabled: ${TOMATO_DEMO_SIMULATOR_ENABLED:false}
     admission-code: ${TOMATO_DEMO_ADMISSION_CODE:}
     jwt-secret-base64: ${TOMATO_DEMO_JWT_SECRET_BASE64:}
     payment-secret: ${TOMATO_DEMO_PAYMENT_SECRET:}

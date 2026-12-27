@@ -82,6 +82,13 @@ class DemoSessions {
     }
 
     boolean allows(UUID session, ExecutionScope scope, UUID subject, String role) {
+        if ("SIM_TRACKER".equals(role)) {
+            return jdbc.sql("""
+                    SELECT EXISTS (SELECT 1 FROM tomato_demo.simulation_runs
+                        WHERE id = :scope AND session_id = :session)
+                    """).param("scope", scope.id()).param("session", session).query(Boolean.class).single()
+                    && scopes.active(scope) && scopes.hasActor(scope, subject, ActorRole.CUSTOMER);
+        }
         if (find(session, scope, false) == null) {
             return false;
         }
@@ -114,7 +121,8 @@ class DemoSessions {
         String sql = """
                 SELECT s.expires_at FROM tomato_demo.demo_sessions s
                 JOIN tomato_demo.execution_scopes e ON e.session_id = s.id
-                WHERE s.id = :session AND e.id = :scope AND s.expires_at > clock_timestamp()
+                WHERE s.id = :session AND e.id = :scope AND e.simulation_run_id IS NULL
+                  AND s.expires_at > clock_timestamp()
                 """;
         return jdbc.sql(lock ? sql + " FOR UPDATE OF s" : sql).param("session", session).param("scope", scope.id())
                 .query(OffsetDateTime.class).optional().map(OffsetDateTime::toInstant).orElse(null);
@@ -123,12 +131,7 @@ class DemoSessions {
     private void create(List<Member> members, ExecutionScope scope, Instant expiry, ActorRole role, int count,
                         Integer capacity, Double lat, Double lng) {
         for (int index = 0; index < count; index++) {
-            UUID id = UUID.randomUUID();
-            jdbc.sql("""
-                    INSERT INTO tomato_demo.actors(id, scope_id, role, capacity, latitude, longitude)
-                    VALUES (:id, :scope, :role, :capacity, :lat, :lng)
-                    """).param("id", id).param("scope", scope.id()).param("role", role.name())
-                    .param("capacity", capacity).param("lat", lat).param("lng", lng).update();
+            UUID id = scopes.addActor(scope, role, capacity, lat, lng);
             members.add(new Member(id, role, capacity, expiry));
         }
     }

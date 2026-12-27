@@ -1,11 +1,12 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent } from 'react'
-import { ArrowLeft, ArrowRight, Bike, ChevronDown, CircleHelp, ExternalLink, LogOut, Settings2, Shield, ShoppingBag, Store, Utensils } from 'lucide-react'
+import { Activity, ArrowLeft, ArrowRight, Bike, ChevronDown, CircleHelp, ExternalLink, LogOut, Settings2, Shield, ShoppingBag, Store, Utensils } from 'lucide-react'
 import { ApiError, createApi, docUrl, errorText, type Api } from './api'
 import { CustomerWorkspace } from './customer'
 import { DemoAdmin, DemoAdmission } from './demo'
 import { useRider, useTokenClock, useTracking } from './hooks'
 import { AdminTools, OrderQueue, RiderTools } from './operations'
 import { readClaims } from './session'
+import { Simulator } from './simulator'
 import type { Actor, Assignment, DemoActors, DemoConfig, DemoRole, DemoSession, Order, Realm, Role, Workspace } from './types'
 import { Alert, Button, Card, Field, shortId } from './ui'
 
@@ -16,6 +17,7 @@ const sections = {
   restaurant: { label: 'Restaurant', title: 'Kitchen orders', detail: 'Accept paid orders and let dispatch know when they’re ready.', icon: Store },
   rider: { label: 'Rider', title: 'Rider workspace', detail: 'Send your location, accept offers and complete deliveries.', icon: Bike },
   admin: { label: 'Admin', title: 'Operations', detail: 'Inspect orders, check service health and review the Phase 9 benchmark.', icon: Shield },
+  simulator: { label: 'Simulator', title: 'Simulator', detail: 'Run a predefined workload and review its measured results.', icon: Activity },
   setup: { label: 'Demo setup', title: 'Demo setup', detail: 'Create test actors for a walkthrough of the order lifecycle.', icon: Settings2 },
 }
 type Actors = Record<Role, Actor[]>
@@ -130,14 +132,15 @@ function WorkspaceApp({ realm, switchRealm }: { realm: Realm; switchRealm: () =>
   const detail = view === 'admin' && realm === 'demo'
     ? 'Inspect this session’s orders and verify simulated payments.' : section.detail
   const needsSetup = actors.customer.length + actors.restaurant.length + actors.rider.length === 0
-  const actor = view === 'setup' ? undefined : current[view]
-  const expired = view !== 'setup' && active[view] && !actor
+  const actorView = view !== 'setup' && view !== 'simulator' ? view : undefined
+  const actor = actorView ? current[actorView] : undefined
+  const expired = actorView && active[actorView] && !actor
   return <div className="app-shell">
     <aside className="sidebar">
       <button className="brand" onClick={() => setView('customer')} aria-label="Tomato Live home">
         <span className="brand-icon"><Utensils size={22} strokeWidth={2.2} /></span><span>Tomato<span className="brand-live">Live</span></span>
       </button>
-      <nav className="role-nav" aria-label="Workspaces">
+      <nav className={'role-nav' + (realm === 'demo' ? ' role-nav-demo' : '')} aria-label="Workspaces">
         <p className="nav-label">Workspaces</p>
         {roles.map((role) => {
           const Icon = sections[role].icon
@@ -145,6 +148,9 @@ function WorkspaceApp({ realm, switchRealm }: { realm: Realm; switchRealm: () =>
             <Icon size={18} /><span>{sections[role].label}</span>{view === role && <span className="nav-dot" />}
           </button>
         })}
+        {realm === 'demo' && <button aria-current={view === 'simulator' ? 'page' : undefined} onClick={() => setView('simulator')}>
+          <Activity size={18} /><span>Simulator</span>{view === 'simulator' && <span className="nav-dot" />}
+        </button>}
       </nav>
       <div className="sidebar-end">
         <button onClick={() => setView('setup')} aria-current={view === 'setup' ? 'page' : undefined}><Settings2 size={18} />Demo setup</button>
@@ -156,15 +162,15 @@ function WorkspaceApp({ realm, switchRealm }: { realm: Realm; switchRealm: () =>
     <div className="work-area">
       <header className="topbar">
         <div className="breadcrumbs"><span>{realm === 'demo' ? 'Scoped demo' : 'Legacy'}</span><span aria-hidden="true">/</span><strong>{section.label}</strong></div>
-        {view !== 'setup' && view !== 'admin' && (actors[view].length > 0 ?
+        {actorView && actorView !== 'admin' && (actors[actorView].length > 0 ?
           <div className="session-control"><span className="avatar">{section.label[0]}</span>
-            <label className="actor-select"><span className="visually-hidden">Active {view}</span>
-              <select value={active[view] ?? ''} onChange={(event) => choose(view, event.target.value || undefined)}>
+            <label className="actor-select"><span className="visually-hidden">Active {actorView}</span>
+              <select value={active[actorView] ?? ''} onChange={(event) => choose(actorView, event.target.value || undefined)}>
                 <option value="">Select actor</option>
-                {actors[view].map((item) => <option key={item.id} value={item.id}>{item.label}</option>)}
+                {actors[actorView].map((item) => <option key={item.id} value={item.id}>{item.label}</option>)}
               </select><ChevronDown size={15} /></label>
-            {active[view] && <button className="logout" aria-label={'End ' + view + ' session'} title={'End ' + view + ' session'}
-              onClick={() => end(view)}><LogOut size={17} /></button>}
+            {active[actorView] && <button className="logout" aria-label={'End ' + actorView + ' session'} title={'End ' + actorView + ' session'}
+              onClick={() => end(actorView)}><LogOut size={17} /></button>}
           </div> : <span className="session-none"><span className="dot" />No active actor</span>)}
       </header>
       <main id="main">
@@ -173,7 +179,7 @@ function WorkspaceApp({ realm, switchRealm }: { realm: Realm; switchRealm: () =>
           {view === 'setup' ? <Button variant="secondary" onClick={() => setView('customer')}><ArrowLeft size={17} />Back to orders</Button> :
             <Button variant="secondary" onClick={() => setView('setup')}><Settings2 size={17} />Demo setup</Button>}
         </div>
-        {view !== 'setup' && view !== 'admin' && needsSetup && (realm === 'legacy' || !provisioned) && <div className="setup-banner">
+        {actorView && actorView !== 'admin' && needsSetup && (realm === 'legacy' || !provisioned) && <div className="setup-banner">
           <span className="banner-icon"><Settings2 size={21} /></span>
           <div><strong>{realm === 'demo' && !session ? 'Start a scoped demo' : 'Get started with demo actors'}</strong>
             <p>{realm === 'demo' && !session ? 'Enter your invitation to open a restricted Admin session.' :
@@ -205,6 +211,8 @@ function WorkspaceApp({ realm, switchRealm }: { realm: Realm; switchRealm: () =>
         </div>}
         {view === 'admin' && realm === 'demo' && <div className="single-column"><DemoAdmin api={api} session={session}
           setup={() => setView('setup')} end={() => { rider.stop(); resetDemo('') }} /></div>}
+        {view === 'simulator' && realm === 'demo' && <Simulator key={session?.id ?? 'inactive'}
+          api={api} session={session} setup={() => setView('setup')} />}
         {view === 'admin' && realm === 'legacy' && <div className="dashboard-grid equal">
           <AdminTools api={api} actor={current.admin} clear={() => end('admin')} install={(admin) => {
             setInvalidTokens((old) => old.filter((token) => actors.admin.every((item) => item.token !== token)))

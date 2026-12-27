@@ -49,6 +49,18 @@ Reloading, switching execution realms or ending the session clears the browserâ€
 
 Choose **Switch to legacy** for the original evaluator hook and terminal-assisted workflow. Existing stacks need `TOMATO_EVAL_ENABLED=true` and the legacy JWT key. For a legacy order, **Test payment** shows the original local operator command with that order ID and amount. The legacy Admin panel accepts an administrator token issued through the private `issue-admin` command. See the [legacy administrator guide](phase-2-postman.md) and [signed webhook guide](phase-4-postman.md).
 
+## Run the Simulator
+
+For a disposable local stack, start the launcher with `-Simulator`. For an approved deployment, the independent `TOMATO_DEMO_SIMULATOR_ENABLED` flag defaults to `false`. It requires `TOMATO_DEMO_ENABLED=true` and a valid scoped Admin session. Admission retains its own flag.
+
+1. Redeem the invitation, open **Simulator**, and choose **Smoke** for the shortest real workload. Review the actor counts, order target and submission window. The Simulator provisions its own actors.
+2. Select **Start simulation**. Watch the lifecycle chart and measured latencies. You can switch workspace while the server runs. The tab can return to reports while it still holds the owning Admin grant.
+3. Select **Cancel simulation** and confirm to stop it cooperatively. Wait for the partial report and verified cleanup. For a finished run, select **Export JSON report**. Past reports remain under **Session reports** while the managing session is eligible.
+
+Manual Admin has a session-level inference preference. The Simulator starts in deterministic mode and can permit inference on at most three support samples per run. The global provider flag, time budget and concurrency limit still apply. The report shows actual AI and fallback outcomes.
+
+The app holds one simulation slot through verified cleanup. A run expires at the earlier of the Admin session expiry and its six-minute deadline. A refresh clears the tab's memory-only grant, while the server continues the workload until completion, cancellation or expiry. Export reports before losing access to that grant. [Phase 10.2C report](phase-10.2c-report.md)
+
 ## Run the checks
 
 ~~~powershell
@@ -62,7 +74,7 @@ Pop-Location
 powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\frontend\scripts\demo-stack.ps1 -Qualify
 ~~~
 
-The qualification command also builds production assets. It checks the running OpenAPI paths and drives both execution realms in Chrome against the isolated backend. Screenshots are written to `target\phase10.2b`. The [Phase 10.2A reproduction commands](phase-10.2a-report.md#qualification-and-reproduction) build the exact `898cd62` archive and run backend qualification with Java 21 and rollback enabled.
+The qualification command also builds production assets. It checks the running OpenAPI paths and drives both execution realms and the Simulator in Chrome against the isolated backend. Screenshots are written to `target\phase10.2c`. The [Phase 10.2A reproduction commands](phase-10.2a-report.md#qualification-and-reproduction) build the exact `898cd62` archive and run backend qualification with Java 21 and rollback enabled.
 
 ## Prepare same-origin hosting
 

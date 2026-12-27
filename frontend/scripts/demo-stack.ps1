@@ -1,4 +1,4 @@
-param([switch] $Qualify)
+param([switch] $Qualify, [switch] $Simulator)
 
 $ErrorActionPreference = 'Stop'
 $repo = (Resolve-Path (Join-Path $PSScriptRoot '../..')).Path
@@ -29,11 +29,12 @@ $env:TOMATO_PAYMENT_WEBHOOK_SECRET = New-DemoSecret
 $env:TOMATO_EVAL_ENABLED = 'true'
 $env:TOMATO_DEMO_ENABLED = 'true'
 $env:TOMATO_DEMO_ADMISSION_ENABLED = 'true'
+$env:TOMATO_DEMO_SIMULATOR_ENABLED = if ($Qualify -or $Simulator) { 'true' } else { 'false' }
 $env:TOMATO_DEMO_ADMISSION_CODE = New-DemoSecret
 $env:TOMATO_DEMO_JWT_SECRET_BASE64 = New-DemoSecret
 $env:TOMATO_DEMO_PAYMENT_SECRET = New-DemoSecret
 $env:TOMATO_DEMO_SESSION_SECONDS = '3600'
-$env:TOMATO_DEMO_MAX_ACTIVE_SESSIONS = '4'
+$env:TOMATO_DEMO_MAX_ACTIVE_SESSIONS = if ($Qualify) { '7' } else { '4' }
 $env:TOMATO_SUPPORT_AI_ENABLED = 'false'
 $env:TOMATO_SUPPORT_AI_BASE_URL = ''
 $env:TOMATO_SUPPORT_AI_API_KEY = ''
@@ -41,7 +42,7 @@ $env:TOMATO_SUPPORT_AI_MODEL = ''
 $env:TOMATO_PORT = [string](Get-FreeLoopbackPort)
 do { $env:PHASE10_FRONTEND_PORT = [string](Get-FreeLoopbackPort) } while ($env:PHASE10_FRONTEND_PORT -eq $env:TOMATO_PORT)
 $env:TOMATO_BACKEND_URL = 'http://127.0.0.1:' + $env:TOMATO_PORT
-$env:PHASE10_SCREENSHOT_DIR = Join-Path $repo 'target/phase10.2b'
+$env:PHASE10_SCREENSHOT_DIR = Join-Path $repo 'target/phase10.2c'
 $compose = @('--context', 'desktop-linux', 'compose', '--env-file', (Join-Path $repo '.env.example'),
     '-f', (Join-Path $repo 'compose.yaml'), '-p', $project)
 
@@ -70,7 +71,8 @@ try {
             '/api/orders/{id}/track', '/api/riders/{id}/location', '/api/riders/{id}/offers',
             '/api/riders/{id}/offers/{offerId}/accept', '/api/payments/webhook', '/api/support/ask',
             '/api/demo/sessions', '/api/demo/actors', '/api/demo/admin/orders', '/api/demo/orders/{id}/payments/simulate',
-            '/api/demo/orders/{id}/track', '/api/demo/support/ask')
+            '/api/demo/orders/{id}/track', '/api/demo/support/ask', '/api/demo/admin/inference',
+            '/api/demo/simulations', '/api/demo/simulations/{id}', '/api/demo/simulations/{id}/cancel')
         foreach ($path in $required) {
             if ($path -notin $paths) { throw "OpenAPI is missing $path." }
         }

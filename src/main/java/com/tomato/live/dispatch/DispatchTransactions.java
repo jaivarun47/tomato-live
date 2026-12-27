@@ -18,7 +18,7 @@ import org.springframework.transaction.annotation.Isolation;
 import org.springframework.transaction.annotation.Transactional;
 
 @Service
-class DispatchTransactions {
+public class DispatchTransactions {
 
     private final DispatchRepository dispatch;
     private final DispatchSettings settings;
@@ -32,7 +32,7 @@ class DispatchTransactions {
 
     @Transactional(isolation = Isolation.READ_COMMITTED)
     public Optional<Plan> prepare(ExecutionScope scope, UUID orderId) {
-        if (!scopes.active(scope)) {
+        if (!scopes.lockDispatch(scope)) {
             return Optional.empty();
         }
         var order = dispatch.lockOrder(scope, orderId);
@@ -82,13 +82,13 @@ class DispatchTransactions {
 
     private boolean stillDue(Plan plan) {
         ExecutionScope scope = plan.scope();
-        return scopes.active(scope) && dispatch.lockOrder(scope, plan.orderId()).filter(order -> order.status() == OrderStatus.READY).isPresent()
+        return scopes.lockDispatch(scope) && dispatch.lockOrder(scope, plan.orderId()).filter(order -> order.status() == OrderStatus.READY).isPresent()
                 && dispatch.dueWork(scope, plan.orderId()).filter(plan.work()::equals).isPresent();
     }
 
     @Transactional(isolation = Isolation.READ_COMMITTED)
     public Acceptance accept(ExecutionScope scope, UUID riderId, UUID offerId) {
-        if (!scopes.active(scope)) {
+        if (!scopes.lockDispatch(scope)) {
             throw offerNotFound();
         }
         Offer original = dispatch.offer(scope, offerId).orElseThrow(DispatchTransactions::offerNotFound);
@@ -122,6 +122,18 @@ class DispatchTransactions {
         dispatch.finish(scope, offer.orderId());
         return new Acceptance(offer, true);
     }
+
+    public java.util.List<RiderOffer> offers(ExecutionScope scope, UUID riderId) {
+        return dispatch.actionable(scope, riderId).stream()
+                .map(offer -> new RiderOffer(offer.id(), offer.orderId())).toList();
+    }
+
+    @Transactional(isolation = Isolation.READ_COMMITTED)
+    public UUID acceptForRider(ExecutionScope scope, UUID riderId, UUID offerId) {
+        return accept(scope, riderId, offerId).offer().orderId();
+    }
+
+    public record RiderOffer(UUID id, UUID orderId) {}
 
     private static ApiException offerNotFound() {
         return new ApiException(HttpStatus.NOT_FOUND, "OFFER_NOT_FOUND", "The offer was not found.");

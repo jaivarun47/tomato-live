@@ -1,4 +1,5 @@
-import type { Assignment, DemoActors, DemoAdminOrder, DemoConfig, DemoSession, Offer, Order, OrderDraft, OrderStatus, Position, Realm, Support } from './types'
+import type { Assignment, DemoActors, DemoAdminOrder, DemoConfig, DemoSession, InferencePreference, Offer, Order, OrderDraft,
+  OrderStatus, Position, ProfileName, Realm, SimulationCatalog, SimulationRun, Support } from './types'
 
 type ErrorBody = { code?: string; message?: string; violations?: { field: string; message: string }[] }
 
@@ -20,6 +21,8 @@ export function createApi(expired: (token: string) => void, endpoint = base, sen
   const root = realm === 'demo' ? '/api/demo' : '/api'
   const orderPath = (id: string) => root + '/orders/' + encodeURIComponent(id)
   const riderPath = (id: string) => root + '/riders/' + encodeURIComponent(id)
+  const runsPath = '/api/demo/simulations'
+  const runPath = (id: string) => runsPath + '/' + encodeURIComponent(id)
   async function request(path: string, options: RequestInit, token?: string) {
     const headers = new Headers(options.headers)
     if (token) headers.set('Authorization', 'Bearer ' + token)
@@ -56,6 +59,14 @@ export function createApi(expired: (token: string) => void, endpoint = base, sen
         : json<DemoActors>('/api/eval/actors', undefined, config, signal),
     adminOrders: (token: string, signal: AbortSignal) =>
       json<DemoAdminOrder[]>('/api/demo/admin/orders', token, undefined, signal),
+    inference: (token: string, signal: AbortSignal, requested?: boolean) =>
+      json<InferencePreference>('/api/demo/admin/inference', token, requested === undefined ? undefined : { requested }, signal),
+    simulations: (token: string, signal: AbortSignal) => json<SimulationCatalog>(runsPath, token, undefined, signal),
+    simulation: (id: string, token: string, signal: AbortSignal) => json<SimulationRun>(runPath(id), token, undefined, signal),
+    startSimulation: (config: { requestId: string; profile: ProfileName; aiRequested: boolean }, token: string, signal: AbortSignal) =>
+      json<SimulationRun>(runsPath, token, config, signal),
+    cancelSimulation: (id: string, token: string, signal: AbortSignal) =>
+      json<SimulationRun>(runPath(id) + '/cancel', token, {}, signal),
     simulatePayment: (id: string, token: string, signal: AbortSignal) =>
       request('/api/demo/orders/' + encodeURIComponent(id) + '/payments/simulate', { method: 'POST', signal }, token),
     order: (id: string, token: string, signal?: AbortSignal) => json<Order>(orderPath(id), token, undefined, signal),

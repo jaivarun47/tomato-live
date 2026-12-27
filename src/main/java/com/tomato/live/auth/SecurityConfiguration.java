@@ -16,11 +16,13 @@ import org.springframework.http.HttpMethod;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.MediaType;
 import org.springframework.security.config.annotation.method.configuration.EnableMethodSecurity;
+import org.springframework.security.authorization.AuthorizationDecision;
 import org.springframework.security.config.annotation.web.builders.HttpSecurity;
 import org.springframework.security.config.annotation.web.configurers.AbstractHttpConfigurer;
 import org.springframework.security.config.http.SessionCreationPolicy;
 import org.springframework.security.core.authority.SimpleGrantedAuthority;
 import org.springframework.security.oauth2.server.resource.authentication.JwtAuthenticationConverter;
+import org.springframework.security.oauth2.server.resource.authentication.JwtAuthenticationToken;
 import org.springframework.security.oauth2.jwt.JwtDecoder;
 import org.springframework.security.web.AuthenticationEntryPoint;
 import org.springframework.security.web.SecurityFilterChain;
@@ -53,7 +55,13 @@ class SecurityConfiguration {
         return common(http.securityMatcher("/api/demo/**"), tokens.decoder(), json)
                 .authorizeHttpRequests(requests -> requests
                         .requestMatchers(HttpMethod.POST, "/api/demo/sessions").permitAll()
-                        .anyRequest().authenticated())
+                        .requestMatchers(HttpMethod.GET, "/api/demo/orders/*/track").hasAnyRole("CUSTOMER", "SIM_TRACKER")
+                        .anyRequest().access((authentication, context) -> {
+                            var principal = authentication.get();
+                            return new AuthorizationDecision(principal instanceof JwtAuthenticationToken && principal.isAuthenticated()
+                                    && principal.getAuthorities().stream().noneMatch(
+                                            authority -> authority.getAuthority().equals("ROLE_SIM_TRACKER")));
+                        }))
                 .build();
     }
 

@@ -22,6 +22,7 @@ export default defineConfig({
       TOMATO_DEMO_ADMISSION_CODE: '',
       TOMATO_DEMO_JWT_SECRET_BASE64: '',
       TOMATO_DEMO_PAYMENT_SECRET: '',
+      TOMATO_SUPPORT_AI_API_KEY: '',
     },
   },
 })

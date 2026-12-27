@@ -18,4 +18,8 @@ public record ExecutionScope(UUID id) {
     public String redisPrefix() {
         return "tomato:demo:{" + Objects.requireNonNull(id) + "}:";
     }
+
+    public String simulationPermitKey() {
+        return redisPrefix() + "simulation-permit";
+    }
 }

@@ -62,6 +62,10 @@ public class DemoJwtTokens {
         return ExecutionScope.demo(UUID.fromString(token.getClaimAsString("demo_scope")));
     }
 
+    public String issueTracking(UUID session, ExecutionScope scope, UUID customer, Instant expires) {
+        return issue(session, scope, customer, "SIM_TRACKER", expires);
+    }
+
     String issue(UUID session, ExecutionScope scope, UUID subject, String role, Instant expires) {
         var claims = JwtClaimsSet.builder().issuer(ISSUER).audience(List.of(AUDIENCE)).subject(subject.toString())
                 .issuedAt(Instant.now()).expiresAt(expires).claim("role", role)

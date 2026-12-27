@@ -2,6 +2,7 @@ package com.tomato.live.dispatch;
 
 import com.tomato.live.dispatch.DispatchTransactions.Plan;
 import com.tomato.live.dispatch.DispatchTransactions.Reservation;
+import com.tomato.live.demo.DemoScopes;
 import com.tomato.live.demo.ExecutionScope;
 import com.tomato.live.rider.RiderLocations;
 import com.tomato.live.rider.RiderLocations.NearbyRider;
@@ -20,13 +21,25 @@ import org.springframework.beans.factory.annotation.Value;
 import org.springframework.data.redis.core.DefaultTypedTuple;
 import org.springframework.data.redis.core.StringRedisTemplate;
 import org.springframework.data.redis.core.ZSetOperations.TypedTuple;
+import org.springframework.data.redis.core.script.RedisScript;
 import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.stereotype.Component;
+import org.springframework.transaction.PlatformTransactionManager;
+import org.springframework.transaction.support.TransactionTemplate;
 
 @Component
 class DispatchWorker {
 
     static final String QUEUE_KEY = "tomato:dispatch:ready";
+    private static final RedisScript<List> SCOPED_SIGNALS = RedisScript.of("""
+            if redis.call('GET', KEYS[2]) ~= 'open' then return {} end
+            redis.call('ZADD', KEYS[1], unpack(ARGV, 2))
+            redis.call('EXPIRE', KEYS[1], 300)
+            local popped = redis.call('ZPOPMIN', KEYS[1], ARGV[1])
+            local ids = {}
+            for index = 1, #popped, 2 do table.insert(ids, popped[index]) end
+            return ids
+            """, List.class);
     private static final double MAX_GEO_LATITUDE = 85.05112878;
     private static final double REDIS_EARTH_RADIUS_METERS = 6_372_797.560856;
     private static final Logger log = LoggerFactory.getLogger(DispatchWorker.class);
@@ -39,13 +52,18 @@ class DispatchWorker {
     private final MeterRegistry meters;
     private final boolean enabled;
     private final boolean demoEnabled;
+    private final boolean simulatorEnabled;
+    private final DemoScopes scopes;
+    private final TransactionTemplate publication;
 
     private long retryQueueAfterNanos = System.nanoTime();
 
     DispatchWorker(DispatchRepository dispatch, DispatchTransactions transactions, RiderLocations locations,
                    StringRedisTemplate redis, DispatchSettings settings, MeterRegistry meters,
+                   DemoScopes scopes, PlatformTransactionManager transactionManager,
                    @Value("${tomato.dispatch.worker-enabled:true}") boolean enabled,
-                   @Value("${tomato.demo.enabled:false}") boolean demoEnabled) {
+                   @Value("${tomato.demo.enabled:false}") boolean demoEnabled,
+                   @Value("${tomato.demo.simulator-enabled:false}") boolean simulatorEnabled) {
         this.dispatch = dispatch;
         this.transactions = transactions;
         this.locations = locations;
@@ -54,6 +72,10 @@ class DispatchWorker {
         this.meters = meters;
         this.enabled = enabled;
         this.demoEnabled = demoEnabled;
+        this.simulatorEnabled = simulatorEnabled;
+        this.scopes = scopes;
+        this.publication = new TransactionTemplate(transactionManager);
+        this.publication.setTimeout(5);
     }
 
     @Scheduled(fixedDelayString = "${tomato.dispatch.poll-millis}")
@@ -62,10 +84,10 @@ class DispatchWorker {
             try {
                 cycle();
                 if (demoEnabled) {
-                    var grouped = dispatch.dueDemo(settings.batchSize()).stream()
-                            .collect(Collectors.groupingBy(DispatchRepository.ScopedDueJob::scope,
-                                    Collectors.mapping(DispatchRepository.ScopedDueJob::job, Collectors.toList())));
-                    grouped.forEach(this::publish);
+                    publishDemo(settings.batchSize(), false);
+                    if (simulatorEnabled) {
+                        publishDemo(Math.min(16, settings.batchSize()), true);
+                    }
                 }
             } catch (RuntimeException ex) {
                 retryQueueAfterNanos = System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(settings.retryMillis());
@@ -73,6 +95,13 @@ class DispatchWorker {
                 log.warn("Dispatch queue cycle deferred ({})", ex.getClass().getSimpleName());
             }
         }
+    }
+
+    private void publishDemo(int limit, boolean simulation) {
+        var grouped = dispatch.dueDemo(limit, simulation).stream()
+                .collect(Collectors.groupingBy(DispatchRepository.ScopedDueJob::scope,
+                        Collectors.mapping(DispatchRepository.ScopedDueJob::job, Collectors.toList())));
+        grouped.forEach(this::publish);
     }
 
     void cycle() {
@@ -83,26 +112,40 @@ class DispatchWorker {
         if (due.isEmpty()) {
             return;
         }
-        // A popped or lost signal remains recoverable while the SQL job is due.
-        String queue = scope.legacy() ? QUEUE_KEY : scope.redisPrefix() + "ready";
-        redis.opsForZSet().add(queue, due.stream().map(job -> new DefaultTypedTuple<>(job.orderId().toString(),
-                (double) job.dueAt().toInstant().toEpochMilli())).collect(Collectors.toSet()));
-        if (!scope.legacy()) {
-            redis.expire(queue, java.time.Duration.ofMinutes(5));
-        }
-        var signals = redis.opsForZSet().popMin(queue, scope.legacy() ? settings.batchSize() : due.size());
+        var signals = scope.legacy() ? signals(scope, due) : publication.execute(status ->
+                scopes.lockDispatch(scope) ? signals(scope, due) : List.<UUID>of());
         if (signals == null || signals.isEmpty()) {
             return;
         }
 
         try (var workers = Executors.newVirtualThreadPerTaskExecutor()) {
             var tasks = signals.stream()
-                    .map(TypedTuple::getValue)
-                    .map(UUID::fromString)
                     .map(orderId -> CompletableFuture.runAsync(() -> process(scope, orderId), workers))
                     .toArray(CompletableFuture<?>[]::new);
             CompletableFuture.allOf(tasks).join();
         }
+    }
+
+    private List<UUID> signals(ExecutionScope scope, List<DispatchRepository.DueJob> due) {
+        // A popped or lost signal remains recoverable while the SQL job is due.
+        String queue = scope.legacy() ? QUEUE_KEY : scope.redisPrefix() + "ready";
+        if (scopes.simulation(scope)) {
+            var args = new java.util.ArrayList<String>();
+            args.add(Integer.toString(due.size()));
+            due.forEach(job -> {
+                args.add(Long.toString(job.dueAt().toInstant().toEpochMilli()));
+                args.add(job.orderId().toString());
+            });
+            List<?> ids = redis.execute(SCOPED_SIGNALS, List.of(queue, scope.simulationPermitKey()), args.toArray());
+            return ids == null ? List.of() : ids.stream().map(String.class::cast).map(UUID::fromString).toList();
+        }
+        redis.opsForZSet().add(queue, due.stream().map(job -> new DefaultTypedTuple<>(job.orderId().toString(),
+                (double) job.dueAt().toInstant().toEpochMilli())).collect(Collectors.toSet()));
+        if (!scope.legacy()) {
+            redis.expire(queue, java.time.Duration.ofMinutes(5));
+        }
+        var popped = redis.opsForZSet().popMin(queue, scope.legacy() ? settings.batchSize() : due.size());
+        return popped == null ? List.of() : popped.stream().map(TypedTuple::getValue).map(UUID::fromString).toList();
     }
 
     void process(UUID orderId) {
