@@ -2,6 +2,19 @@
 
 Tomato Live is a modular Spring Boot backend for order dispatch, live tracking and customer support. It provides actor provisioning, bearer JWT authentication, idempotent orders, signed payment webhooks, live rider presence, asynchronous rider assignment, and customer tracking with live ETA.
 
+## Live Demonstration
+
+- Frontend: https://tomato-live-phi.vercel.app
+- API documentation: https://tomato-live-jv47.duckdns.org/docs
+- Demo invitation code: 0934f01b0c0b68a02eae4ad1d28003711c1ba7a7b1b79b42
+
+Enter the invitation code to start an isolated demo session.
+
+All five workspaces are accessible through the browser.
+No terminal access or real payments are required.
+
+Demo sessions expire after 60 minutes.
+
 ## Run locally with Docker Compose
 
 Install Docker with a running Linux container engine and Compose v2 or later. Run these commands from the project directory.
